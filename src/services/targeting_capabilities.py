@@ -302,10 +302,13 @@ def _extract_gam_key_value_pairs(targeting_overlay: Targeting | None) -> dict[st
     gam_custom = targeting_overlay.custom.get("gam")
     if not isinstance(gam_custom, dict):
         return {}
-    raw_pairs = gam_custom.get("key_value_pairs") or gam_custom.get("key_values")
-    if not isinstance(raw_pairs, dict):
-        return {}
-    return {str(key): _as_value_set(values) for key, values in raw_pairs.items()}
+    pairs: dict[str, set[str]] = {}
+    for alias in ("key_value_pairs", "key_values"):
+        raw_pairs = gam_custom.get(alias)
+        if isinstance(raw_pairs, dict):
+            for key, values in raw_pairs.items():
+                pairs.setdefault(str(key), set()).update(_as_value_set(values))
+    return pairs
 
 
 def validate_selectable_custom_targeting(product: "Product | None", targeting_overlay: Targeting | None) -> list[str]:

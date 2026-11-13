@@ -92,7 +92,9 @@ from src.core.helpers.creative_helpers import (
     extract_media_url_and_dimensions,
     process_and_upload_package_creatives,
 )
+from src.core.helpers.price_breakdown import price_breakdown_from_pricing_info
 from src.core.helpers.pricing_helpers import pricing_info_for
+from src.core.helpers.targeting_pricing import TargetingPricingRules, pricing_info_with_quote, quote_targeting_rate
 from src.core.logging_config import log_safe
 from src.core.resolved_identity import AccountIdentity, ResolvedIdentity, identity_of
 from src.core.schemas import (
@@ -151,6 +153,16 @@ from src.services.targeting_capabilities import (
 # NOTE: _sanitize_package_status() removed in adcp 2.12.0 migration
 # Package.status enum was replaced with Package.paused boolean field
 # See: adcp 2.12.0 changelog
+
+
+def _package_request_snapshot(
+    request_package: AdcpPackageRequest | PackageRequest | None, adapter_package: object | None = None
+) -> dict[str, Any]:
+    snapshot = {}
+    for field in ("product_id", "pricing_option_id", "targeting_overlay"):
+        value = getattr(adapter_package, field, None)
+        snapshot[field] = value if value is not None else getattr(request_package, field, None)
+    return snapshot
 
 
 def _get_creative_ids(package: AdcpPackageRequest | PackageRequest | Package | MediaPackage) -> list[str] | None:
@@ -1567,6 +1579,7 @@ def _validate_pricing_model_selection(
     product: Any,  # ProductModel from database
     campaign_currency: str | None,
     discount_percentage: Decimal = Decimal("0"),
+    targeting_pricing_rules: TargetingPricingRules | None = None,
 ) -> dict[str, Any]:
     """Validate pricing model selection for a package against product's pricing options.
 
@@ -1609,16 +1622,26 @@ def _validate_pricing_model_selection(
     def unwrap_option(opt: Any) -> Any:
         return getattr(opt, "root", opt)
 
+    def package_pricing_info(option: Any) -> dict[str, Any]:
+        info = pricing_info_for(option, bid_price=float(package.bid_price) if package.bid_price else None)
+        if option.is_fixed and option.rate is not None:
+            quote = quote_targeting_rate(
+                Decimal(str(option.rate)),
+                Targeting.model_validate(package.targeting_overlay, from_attributes=True)
+                if package.targeting_overlay is not None
+                else None,
+                targeting_pricing_rules or TargetingPricingRules(),
+                discount_percentage=discount_percentage,
+            )
+            info = pricing_info_with_quote(info, quote)
+        return info
+
     # Not specified: use the product's first pricing option
     if not pricing_option_id:
         first_option = unwrap_option(product.pricing_options[0])
         # The option's own terms, plus the one field it cannot supply: a currency-less
         # option falls back to the campaign's, which is a property of this request.
-        return pricing_info_for(
-            first_option,
-            bid_price=float(package.bid_price) if package.bid_price else None,
-            discount_percentage=discount_percentage,
-        ) | {"currency": first_option.currency or campaign_currency or "USD"}
+        return package_pricing_info(first_option) | {"currency": first_option.currency or campaign_currency or "USD"}
 
     # Find matching pricing option
     selected_option = None
@@ -1708,11 +1731,7 @@ def _validate_pricing_model_selection(
             )
 
     # Return validated pricing information
-    return pricing_info_for(
-        selected_option,
-        bid_price=float(package.bid_price) if package.bid_price else None,
-        discount_percentage=discount_percentage,
-    )
+    return package_pricing_info(selected_option)
 
 
 def _build_registered_agent_urls(registered_agents: list[Any], tenant_id: str) -> set[str]:
@@ -2462,6 +2481,9 @@ async def _create_media_buy_impl(
                                     product=product_map[product_id],
                                     campaign_currency=request_currency,
                                     discount_percentage=identity.principal.discount_percentage,
+                                    targeting_pricing_rules=TargetingPricingRules.model_validate(
+                                        identity.tenant.targeting_pricing_rules or {}
+                                    ),
                                 )
                                 # Store by index (package IDs aren't generated yet)
                                 package_pricing_info_by_index[idx] = pricing_info
@@ -2908,9 +2930,8 @@ async def _create_media_buy_impl(
                         # A newly created package is not paused (adcp 2.12.0 replaced the
                         # status enum with this bool).
                         "paused": False,
-                        "product_id": req_pkg.product_id,
+                        **_package_request_snapshot(req_pkg),
                         "budget": budget_value,
-                        "targeting_overlay": req_pkg.targeting_overlay,
                         "creative_ids": _get_creative_ids(req_pkg),
                         "format_ids": req_pkg.format_ids,
                         "pricing_info": pricing_info_for_package,  # Store pricing info for UI display
@@ -3554,9 +3575,8 @@ async def _create_media_buy_impl(
                     package_config = {
                         "package_id": resp_package_id,
                         "name": getattr(resp_package, "name", None),  # Include package name from adapter response
-                        "product_id": getattr(resp_package, "product_id", None),
+                        **_package_request_snapshot(request_pkg, resp_package),
                         "budget": budget_data,
-                        "targeting_overlay": getattr(resp_package, "targeting_overlay", None),
                         "creative_ids": getattr(resp_package, "creative_ids", None),
                         "creative_assignments": getattr(resp_package, "creative_assignments", None),
                         "format_ids_to_provide": getattr(resp_package, "format_ids_to_provide", None),
@@ -3913,6 +3933,7 @@ async def _create_media_buy_impl(
                     package_id=adapter_package_id,
                     paused=adapter_paused,
                     format_ids_to_provide=package.format_ids,
+                    price_breakdown=price_breakdown_from_pricing_info(package_pricing_info_by_index[i]),
                 )
             )
 

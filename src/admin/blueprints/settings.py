@@ -8,11 +8,13 @@
 """
 
 import logging
+import secrets
 from datetime import UTC, datetime
 from typing import Any
 
 from babel import numbers as babel_numbers
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 
 from src.admin.utils import require_auth, require_tenant_access
@@ -25,6 +27,7 @@ from src.core.database.integrity import resolve_or_write
 from src.core.database.models import Tenant
 from src.core.database.repositories import TenantLookupRepository
 from src.core.database.repositories.tenant_config import TenantConfigRepository
+from src.core.helpers.targeting_pricing import TargetingPricingRules
 from src.core.security.outbound_http import OutboundError
 from src.services.ai.config import uses_legacy_gemini_api_key
 from src.services.approximated_client import (
@@ -1186,6 +1189,46 @@ def parse_form_data_to_policy_updates(form_data) -> dict[str, Any]:
     return updates
 
 
+@settings_bp.app_template_global()
+def targeting_pricing_csrf_token() -> str:
+    if "business_rules_csrf_token" not in session:
+        session["business_rules_csrf_token"] = secrets.token_urlsafe(32)
+    return session["business_rules_csrf_token"]
+
+
+def parse_targeting_pricing_rules(data: Any) -> TargetingPricingRules | None:
+    from src.services.policy_service import ValidationError
+
+    if "targeting_pricing_rules" in data:
+        raw_rules = data["targeting_pricing_rules"]
+        if raw_rules is None:
+            return None
+    else:
+        custom_rules = []
+        for field_name in data:
+            if field_name.startswith("targeting_rule_") and field_name.endswith("_key"):
+                rule_id = field_name[len("targeting_rule_") : -len("_key")]
+                prefix = f"targeting_rule_{rule_id}_"
+                values = data.get(prefix + "values", "").strip()
+                custom_rules.append(
+                    {
+                        "rule_id": rule_id,
+                        "adapter": "gam",
+                        "key": data[field_name].strip(),
+                        "values": [value.strip() for value in values.splitlines() if value.strip()] if values else None,
+                        "multiplier": data.get(prefix + "multiplier", ""),
+                    }
+                )
+        raw_rules = {
+            "geo_or_frequency_cap_multiplier": data.get("geo_or_frequency_cap_multiplier", "1"),
+            "custom_rules": custom_rules,
+        }
+    try:
+        return TargetingPricingRules.model_validate(raw_rules)
+    except PydanticValidationError as error:
+        raise ValidationError({"targeting_pricing_rules": str(error)}) from error
+
+
 @settings_bp.route("/business-rules", methods=["POST"])
 @log_admin_action("update_business_rules")
 @require_tenant_access()
@@ -1201,8 +1244,20 @@ def update_business_rules(tenant_id):
         # Get form data
         data = request.get_json() if request.is_json else request.form
 
+        if current_app.config.get("WTF_CSRF_ENABLED", True):
+            expected_token = session.get("business_rules_csrf_token", "")
+            submitted_token = request.headers.get("X-CSRFToken") or data.get("csrf_token", "")
+            if (
+                not expected_token
+                or not isinstance(submitted_token, str)
+                or not secrets.compare_digest(submitted_token, expected_token)
+            ):
+                return jsonify({"success": False, "error": "Invalid CSRF token"}), 400
+
         # Parse form data into PolicyService format
         updates = parse_form_data_to_policy_updates(data)
+        if "targeting_pricing_rules" in data or "geo_or_frequency_cap_multiplier" in data:
+            updates["targeting_pricing_rules"] = parse_targeting_pricing_rules(data)
 
         # Update policies using service (validates and saves atomically)
         PolicyService.update_policies(tenant_id, updates)

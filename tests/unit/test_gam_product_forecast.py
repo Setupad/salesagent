@@ -255,7 +255,7 @@ def test_package_forecast_uses_buyer_selectable_custom_targeting() -> None:
     package.targeting_overlay = Targeting(
         custom={"gam": {"key_value_pairs": {"CxSegments": ["female"]}, "key_values": {"CxSegments": ["undeclared"]}}}
     )
-    with pytest.raises(ValueError, match="GAM key/value"):
+    with pytest.raises(ValueError, match="custom targeting key 'CxSegments' has undeclared value"):
         build_package_forecast_line_item(SelectableProduct(), package, pricing, targeting_manager=manager)
     package.targeting_overlay = Targeting(custom={"gam": {"key_value_pairs": {"CxSegments": ["undeclared"]}}})
     with pytest.raises(ValueError, match="undeclared"):

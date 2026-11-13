@@ -10,6 +10,7 @@ Handles media buy updates including:
 
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
@@ -18,6 +19,10 @@ from adcp.server.helpers import MEDIA_BUY_STATE_MACHINE, is_terminal_status, val
 from adcp.types import GeneratedTaskStatus as AdcpTaskStatus
 from adcp.types import MediaBuyStatus
 
+from src.adapters.base import AdServerAdapter
+from src.adapters.package_targeting import PackageTargetingUpdate
+from src.core.helpers.price_breakdown import price_breakdown_from_pricing_info
+from src.core.helpers.targeting_pricing import TargetingPricingRules, pricing_info_with_quote, quote_targeting_rate
 from src.core.tools.media_buy_list import _compute_status
 
 if TYPE_CHECKING:
@@ -71,6 +76,7 @@ from src.core.resolved_identity import AccountIdentity, ResolvedIdentity
 from src.core.schemas import (
     AffectedPackage,
     SyncCreativesRequest,
+    Targeting,
     UpdateMediaBuyRequest,
     UpdateMediaBuyResult,
     UpdateMediaBuySubmitted,
@@ -89,7 +95,9 @@ from src.services.targeting_capabilities import (
     collect_targeting_violations,
     property_list_unsupported_advisories,
     raise_if_property_targeting_violations,
+    raise_if_selectable_custom_targeting_violations,
     validate_property_targeting_allowed,
+    validate_selectable_custom_targeting,
 )
 
 
@@ -153,6 +161,106 @@ def _applied_instant() -> datetime:
     meaning and one place that states it.
     """
     return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class _PreparedTargetingUpdate:
+    adapter_request: PackageTargetingUpdate
+    package_config: dict[str, Any]
+
+
+def _validate_targeting_only_update(req: UpdateMediaBuyRequest) -> None:
+    if req.model_fields_set & {"paused", "canceled", "start_time", "end_time"} or any(
+        package.model_fields_set
+        & {
+            "budget",
+            "creative_ids",
+            "creatives",
+            "creative_assignments",
+            "paused",
+            "canceled",
+            "start_time",
+            "end_time",
+            "bid_price",
+            "pricing_option_id",
+        }
+        for package in req.packages or []
+    ):
+        raise AdCPCapabilityNotSupportedError(details=CapabilityRefusalDetails(capability="mixed_targeting_update"))
+
+
+def _prepare_targeting_updates(
+    req: UpdateMediaBuyRequest, identity: AccountIdentity, uow: MediaBuyUoW, adapter: AdServerAdapter
+) -> dict[str, _PreparedTargetingUpdate]:
+    targeted = [package for package in req.packages or [] if package.targeting_overlay is not None]
+    if not targeted:
+        return {}
+    assert uow.media_buys is not None
+    assert uow.products is not None
+    if len(targeted) > 1:
+        raise AdCPCapabilityNotSupportedError(
+            details=CapabilityRefusalDetails(capability="multi_package_targeting_update")
+        )
+    _validate_targeting_only_update(req)
+    prepared = {}
+    for package in targeted:
+        assert package.targeting_overlay is not None
+        if not package.package_id or package.package_id in prepared:
+            raise AdCPValidationError(field="packages")
+        stored = uow.media_buys.get_package_or_raise(req.media_buy_id, package.package_id)
+        config = dict(stored.package_config or {})
+        info = dict(config.get("pricing_info") or {})
+        product_id = config.get("product_id")
+        product = uow.products.get_by_id(product_id) if product_id else None
+        if product is None:
+            raise AdCPCapabilityNotSupportedError(
+                details=CapabilityRefusalDetails(capability="targeting_update_product", package_id=package.package_id)
+            )
+        raise_if_selectable_custom_targeting_violations(
+            validate_selectable_custom_targeting(product, package.targeting_overlay)
+        )
+        previous_rate = Decimal(str(info["rate"])) if info.get("rate") is not None else None
+        rate = None
+        rules = TargetingPricingRules.model_validate(identity.tenant.targeting_pricing_rules or {})
+        if info.get("is_fixed", previous_rate is not None):
+            if not {"base_rate", "discount_percentage", "rate"} <= info.keys():
+                requested_multiplier = quote_targeting_rate(
+                    Decimal("1"), package.targeting_overlay, rules
+                ).effective_rate
+                if requested_multiplier != Decimal(str(info.get("targeting_multiplier", "1"))):
+                    raise AdCPCapabilityNotSupportedError(
+                        details=CapabilityRefusalDetails(
+                            capability="targeting_repricing_without_base_snapshot", package_id=package.package_id
+                        )
+                    )
+                rate = previous_rate
+            else:
+                quote = quote_targeting_rate(
+                    Decimal(str(info["base_rate"])),
+                    package.targeting_overlay,
+                    rules,
+                    discount_percentage=Decimal(str(info["discount_percentage"])),
+                )
+                rate = quote.effective_rate
+                info = pricing_info_with_quote(info, quote)
+        update = PackageTargetingUpdate(
+            media_buy_id=req.media_buy_id,
+            package_id=package.package_id,
+            platform_line_item_id=config.get("platform_line_item_id"),
+            targeting_overlay=package.targeting_overlay,
+            previous_overlay=Targeting.model_validate(config.get("targeting_overlay") or {}),
+            rate=rate,
+            previous_rate=previous_rate,
+            budget=Decimal(str(stored.budget if stored.budget is not None else config["budget"])),
+            pricing_model=info["pricing_model"],
+            currency=info["currency"],
+            implementation_config=product.implementation_config or {},
+        )
+        config.update(targeting_overlay=package.targeting_overlay, pricing_info=info)
+        prepared[package.package_id] = _PreparedTargetingUpdate(update, config)
+    for item in prepared.values():
+        adapter.update_package_targeting(item.adapter_request, dry_run=True)
+    return prepared
 
 
 def _requested_actions(req: UpdateMediaBuyRequest) -> list[str]:
@@ -673,6 +781,8 @@ def _update_media_buy_impl(
                                     budget_limit=currency_limit.max_daily_package_spend,
                                 )
 
+            targeting_updates = _prepare_targeting_updates(req, identity, uow, adapter)
+
             # Handle campaign-level updates
             if req.paused is not None:
                 # adcp 2.12.0+: paused=True means pause, paused=False means resume
@@ -1158,19 +1268,11 @@ def _update_media_buy_impl(
                         if not pkg_update.package_id:
                             raise AdCPValidationError(field=package_field_path("package_id", pkg_index))
 
-                        from sqlalchemy.orm import attributes
-
-                        # Get the package via repository
-                        media_package = uow.media_buys.get_package_or_raise(req.media_buy_id, pkg_update.package_id)
-
-                        # property_targeting_allowed validation runs earlier (before dry_run gate);
-                        # by this point the request is known-valid against that rule.
-
-                        # Store Targeting model directly — engine's pydantic_core.to_json serializer handles it
-                        media_package.package_config["targeting_overlay"] = pkg_update.targeting_overlay
-                        # Flag the JSON field as modified so SQLAlchemy persists it
-                        attributes.flag_modified(media_package, "package_config")
-                        session.flush()
+                        prepared = targeting_updates[pkg_update.package_id]
+                        adapter.update_package_targeting(prepared.adapter_request)
+                        uow.media_buys.update_package_config(
+                            req.media_buy_id, pkg_update.package_id, prepared.package_config
+                        )
                         logger.info(
                             f"[update_media_buy] Updated package {pkg_update.package_id} targeting: {pkg_update.targeting_overlay}"
                         )
@@ -1179,6 +1281,10 @@ def _update_media_buy_impl(
                         affected_packages_list.append(
                             AffectedPackage(
                                 package_id=pkg_update.package_id,
+                                targeting_overlay=pkg_update.targeting_overlay,
+                                price_breakdown=price_breakdown_from_pricing_info(
+                                    prepared.package_config["pricing_info"]
+                                ),
                                 paused=False,  # Package not paused (active)
                                 changes_applied={"targeting": pkg_update.targeting_overlay},
                                 buyer_package_ref=pkg_update.package_id,  # Legacy compatibility

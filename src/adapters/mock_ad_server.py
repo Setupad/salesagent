@@ -18,6 +18,7 @@ from src.adapters.base import (
     BaseProductConfig,
     TargetingCapabilities,
 )
+from src.adapters.package_targeting import PackageTargetingUpdate
 from src.adapters.utils.pricing import resolve_package_rate
 from src.core.errors.codes import ErrorCode
 from src.core.errors.details import (
@@ -1383,6 +1384,10 @@ class MockAdServer(AdServerAdapter):
             result.setdefault(media_buy_id, {})[package_id] = snapshot
 
         return result
+
+    def update_package_targeting(self, update: "PackageTargetingUpdate", *, dry_run: bool = False) -> None:
+        if not dry_run:
+            self._raise_injected_failure("fail_on_update")
 
     def update_media_buy(
         self,

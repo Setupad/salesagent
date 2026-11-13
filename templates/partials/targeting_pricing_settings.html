@@ -1,0 +1,45 @@
+{% macro custom_rule_row(rule) -%}
+<div class="targeting-pricing-rule" data-rule-id="{{ rule.rule_id }}" style="border-bottom: 1px solid #e5e7eb; padding: 1rem 0;">
+    <div class="form-grid">
+        <div class="form-group">
+            <label for="targeting-rule-{{ rule.rule_id }}-key">GAM key</label>
+            <input class="form-control" id="targeting-rule-{{ rule.rule_id }}-key"
+                   name="targeting_rule_{{ rule.rule_id }}_key" value="{{ rule.key }}" required maxlength="100">
+        </div>
+        <div class="form-group">
+            <label for="targeting-rule-{{ rule.rule_id }}-values">Values (optional, one per line)</label>
+            <textarea class="form-control" id="targeting-rule-{{ rule.rule_id }}-values"
+                      name="targeting_rule_{{ rule.rule_id }}_values" rows="3">{{ (rule.get('values') or []) | join('\n') }}</textarea>
+        </div>
+        <div class="form-group">
+            <label for="targeting-rule-{{ rule.rule_id }}-multiplier">Multiplier</label>
+            <input class="form-control" type="number" id="targeting-rule-{{ rule.rule_id }}-multiplier"
+                   name="targeting_rule_{{ rule.rule_id }}_multiplier" value="{{ rule.multiplier }}"
+                   min="1" max="999999.999999" step="0.000001" placeholder="1.25" required>
+        </div>
+    </div>
+    <button type="button" class="btn btn-secondary" data-remove-targeting-rule
+            aria-label="Remove custom pricing rule" title="Remove custom pricing rule">&times;</button>
+</div>
+{%- endmacro %}
+{% set pricing_rules = tenant.targeting_pricing_rules or {} %}
+<div class="form-section" id="targeting-pricing-settings">
+    <h3>Targeting pricing</h3>
+    <div class="form-group">
+        <label for="geo-or-frequency-cap-multiplier">Geo targeting or frequency cap multiplier</label>
+        <input class="form-control" type="number" id="geo-or-frequency-cap-multiplier"
+               name="geo_or_frequency_cap_multiplier"
+               value="{{ pricing_rules.get('geo_or_frequency_cap_multiplier', '1') }}"
+               min="1" max="999999.999999" step="0.000001" placeholder="1.20" required>
+    </div>
+    <h4>Custom GAM rules</h4>
+    <div id="targeting-pricing-rule-list">
+        {% for rule in pricing_rules.get('custom_rules', []) %}
+        {{ custom_rule_row(rule) }}
+        {% endfor %}
+    </div>
+    <button type="button" class="btn btn-secondary" id="add-targeting-pricing-rule">+ Add custom rule</button>
+    <template id="targeting-pricing-rule-template">
+        {{ custom_rule_row({'rule_id': '__RULE_ID__', 'key': '', 'values': none, 'multiplier': '1'}) }}
+    </template>
+</div>

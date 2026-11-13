@@ -1,11 +1,14 @@
 import asyncio
 import logging
 from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
 from src.core.database.repositories.adapter_config import AdapterConfigRepository, read_adapter_config
 from src.core.database.repositories.uow import ProductUoW
 from src.core.exceptions import AdCPProductNotFoundError
+from src.core.helpers.pricing_helpers import discounted_rate
+from src.core.helpers.targeting_pricing import TargetingPricingRules, quote_targeting_rate
 from src.core.resolved_identity import PublicIdentity
 from src.core.schemas.pricing import CpmPricingOption, VcpmPricingOption
 from src.core.schemas.product import (
@@ -46,6 +49,14 @@ def _forecast_package(
     )
     if not isinstance(pricing, (CpmPricingOption, VcpmPricingOption)):
         raise ValueError("This provider supports exact forecasts for fixed CPM or vCPM pricing only.")
+    if pricing.fixed_price is not None:
+        pricing = pricing.model_copy(
+            update={
+                "fixed_price": float(
+                    discounted_rate(Decimal(str(pricing.fixed_price)), identity.principal.discount_percentage)
+                )
+            }
+        )
     config = read_adapter_config(identity.tenant_id)
     if config is None or config.adapter_type != "google_ad_manager" or not config.gam_network_code:
         raise ValueError("Exact package forecasting is not supported by this adapter.")
@@ -111,6 +122,7 @@ async def refine_products(
             if entry.action == "omit":
                 outcome.update(status="applied", notes="Product omitted.")
             else:
+                product = product.model_copy(deep=True)
                 selected[product.product_id] = product
                 if entry.package is not None:
                     outcome.update(await _refine_package(req, entry, product, identity))
@@ -131,12 +143,24 @@ async def _refine_package(
     try:
         if entry.ask:
             raise ValueError("Use structured package controls without a free-text ask for an exact forecast.")
-        product.forecast = await asyncio.to_thread(_forecast_package, product, package, identity)
+        candidate = product.model_copy(deep=True)
+        rules = TargetingPricingRules.model_validate(identity.tenant.targeting_pricing_rules or {})
+        for option in candidate.pricing_options:
+            if option.pricing_option_id != package.pricing_option_id:
+                continue
+            member = option.root
+            fixed_price = getattr(member, "fixed_price", None)
+            if fixed_price is not None:
+                quote = quote_targeting_rate(Decimal(str(fixed_price)), package.targeting_overlay, rules)
+                option.root = member.model_copy(update={"fixed_price": float(quote.effective_rate)})
+        forecast = await asyncio.to_thread(_forecast_package, candidate, package, identity)
     except ValueError as exc:
         return {"notes": str(exc)}
     except Exception:
         logger.exception("Exact package forecast failed for product %s", product.product_id)
         return {"notes": "The forecasting service could not complete this exact package check."}
+    product.pricing_options = candidate.pricing_options
+    product.forecast = forecast
     return {
         "status": "applied",
         "notes": "Exact package availability checked; inventory is not reserved.",

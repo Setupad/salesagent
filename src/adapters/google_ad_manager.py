@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import sqlalchemy.exc
 
+from src.adapters.package_targeting import PackageTargetingUpdate
+
 if TYPE_CHECKING:
     from src.core.schemas import Snapshot
 
@@ -1209,6 +1211,24 @@ class GoogleAdManager(AdServerAdapter):
                 result.setdefault(media_buy_id, {})[package_id] = snapshot
 
         return result
+
+    def update_package_targeting(self, update: PackageTargetingUpdate, *, dry_run: bool = False) -> None:
+        previous_creation = self.targeting_manager.allow_value_creation
+        self.targeting_manager.allow_value_creation = False
+        try:
+            unsupported = self._validate_targeting(update.targeting_overlay)
+            if unsupported:
+                from src.core.errors.details import CapabilityRefusalDetails
+                from src.core.exceptions import AdCPCapabilityNotSupportedError
+
+                raise AdCPCapabilityNotSupportedError(
+                    details=CapabilityRefusalDetails(capability="targeting_overlay", rejected_value=unsupported)
+                )
+            targeting = self._build_targeting(update.targeting_overlay)
+            previous = self._build_targeting(update.previous_overlay)
+            self.orders_manager.update_package_targeting(update, targeting, previous, dry_run=dry_run)
+        finally:
+            self.targeting_manager.allow_value_creation = previous_creation
 
     def update_media_buy(
         self,

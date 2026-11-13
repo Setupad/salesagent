@@ -32,11 +32,14 @@ Fluent API:
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
+from src.core.database.models import MediaBuy, MediaPackage, Product
 from src.core.errors.details import EntityRefDetails
-from tests.harness._base import BaseTestEnv
+from src.core.schemas import Targeting, UpdateMediaBuySuccess
+from tests.harness._base import BaseTestEnv, IntegrationEnv
+from tests.harness._realize import realize_e2e
 
 _MODULE = "src.core.tools.media_buy_update"
 _DB_MODULE = "src.core.database.database_session"
@@ -103,7 +106,6 @@ class MediaBuyUpdateEnv(BaseTestEnv):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._uow_instance: MagicMock | None = None
-        self.clock = _SimpleClock()
 
     def _configure_mocks(self) -> None:
         mock_session = MagicMock()
@@ -258,6 +260,7 @@ class MediaBuyUpdateEnv(BaseTestEnv):
         mb.end_time = end_time
         for k, v in extra.items():
             setattr(mb, k, v)
+        assert self._uow_instance is not None
         self._uow_instance.media_buys.get_by_id.return_value = mb
         return mb
 
@@ -273,6 +276,7 @@ class MediaBuyUpdateEnv(BaseTestEnv):
         cl = MagicMock()
         cl.min_package_budget = min_package_budget
         cl.max_daily_package_spend = max_daily_package_spend
+        assert self._uow_instance is not None
         self._uow_instance.currency_limits.get_for_currency.return_value = cl
         return cl
 
@@ -299,3 +303,249 @@ class MediaBuyUpdateEnv(BaseTestEnv):
         else:
             identity = kwargs.pop("identity", self.identity)
         return _update_media_buy_impl(req=req, identity=identity)
+
+
+def _realize_targeting_case(env: TargetingMediaBuyUpdateEnv, case: str) -> None:
+    from tests.factories.core import set_adapter_test_behavior
+
+    env._persist_targeting_case(case)
+    if case == "adapter-failure":
+        set_adapter_test_behavior(env, env._tenant_id, fail_on_update=True, recovery="transient")
+
+
+class TargetingMediaBuyUpdateEnv(MediaBuyUpdateEnv, IntegrationEnv):
+    use_real_db = True
+    MCP_TOOL = "update_media_buy"
+    A2A_SKILL = "update_media_buy"
+    RESPONSE_MODEL = UpdateMediaBuySuccess
+    REST_METHOD = "put"
+    EXTERNAL_PATCHES = {"adapter": f"{_MODULE}.get_adapter"}
+    setup_default_data = IntegrationEnv.setup_default_data
+
+    def build_rest_body(self, **kwargs: Any) -> dict[str, Any]:
+        return kwargs
+
+    def call_via(self, transport: Any, **kwargs: Any) -> Any:
+        from dataclasses import replace
+
+        from tests.harness.client import AdCPTestClient
+        from tests.harness.transport import NO_IDENTITY_OVERRIDE
+
+        credential = kwargs.pop("credential", NO_IDENTITY_OVERRIDE)
+        result = AdCPTestClient(self).call("update_media_buy", kwargs, transport, credential=credential)
+        if result.error is None and result.wire_response is not None:
+            return replace(result, payload=UpdateMediaBuySuccess.revive(result.wire_response))
+        return result
+
+    def _configure_mocks(self) -> None:
+        adapter = self.mock["adapter"].return_value
+        adapter.manual_approval_required = False
+        adapter.manual_approval_operations = []
+
+    def seed_targeting_update(self) -> dict[str, Any]:
+        from tests.factories import MediaBuyFactory, MediaPackageFactory, ProductFactory
+
+        tenant, principal = self.setup_default_data(human_review_required=False)
+        account = self.setup_default_account()
+        tenant.targeting_pricing_rules = {"geo_or_frequency_cap_multiplier": "1.5"}
+        product = cast(Product, ProductFactory(tenant=tenant))
+        buy = cast(
+            MediaBuy,
+            MediaBuyFactory(tenant=tenant, principal=principal, account_id=account.account_id, status="active"),
+        )
+        package = cast(
+            MediaPackage,
+            MediaPackageFactory(
+                media_buy=buy,
+                budget=Decimal("1000"),
+                package_config={
+                    "product_id": product.product_id,
+                    "pricing_option_id": "cpm_usd_fixed",
+                    "budget": 1000,
+                    "targeting_overlay": {},
+                    "pricing_info": {
+                        "pricing_model": "cpm",
+                        "is_fixed": True,
+                        "currency": "USD",
+                        "rate": 10.2,
+                        "base_rate": "10",
+                        "discount_percentage": "15",
+                        "targeting_multiplier": "1.2",
+                        "targeting_adjustments": [],
+                    },
+                },
+            ),
+        )
+        self.buy_id = buy.media_buy_id
+        self.REST_ENDPOINT = f"/api/v1/media-buys/{self.buy_id}"
+        self.package_id = package.package_id
+        self.seeded_package = package
+        self.seeded_tenant = tenant
+        self.seeded_product = product
+        self._commit_factory_data()
+        return {
+            "account": {"account_id": account.account_id},
+            "media_buy_id": self.buy_id,
+            "packages": [{"package_id": self.package_id, "targeting_overlay": {"geo_countries": ["LV"]}}],
+        }
+
+    def saved_targeting_package(self) -> dict[str, Any]:
+        from copy import deepcopy
+
+        from src.core.database.repositories import MediaBuyUoW
+
+        with MediaBuyUoW(self._tenant_id) as uow:
+            assert uow.media_buys is not None
+            return deepcopy(uow.media_buys.get_package_or_raise(self.buy_id, self.package_id).package_config)
+
+    def targeting_revision(self) -> int:
+        from src.core.database.repositories import MediaBuyUoW
+
+        with MediaBuyUoW(self._tenant_id) as uow:
+            assert uow.media_buys is not None
+            return uow.media_buys.get_by_id_or_raise(self.buy_id).revision
+
+    @realize_e2e(_realize_targeting_case)
+    def set_targeting_case(self, case: str) -> None:
+        from src.core.exceptions import AdCPAdapterError
+
+        self._persist_targeting_case(case)
+        if case == "adapter-failure":
+
+            def refuse_applied(update: Any, *, dry_run: bool = False) -> None:
+                if not dry_run:
+                    raise AdCPAdapterError()
+
+            self.mock["adapter"].return_value.update_package_targeting.side_effect = refuse_applied
+
+    def _persist_targeting_case(self, case: str) -> None:
+        from copy import deepcopy
+
+        config = deepcopy(self.seeded_package.package_config)
+        if case == "legacy":
+            config["pricing_info"].pop("base_rate")
+        elif case == "auction":
+            config["pricing_info"] = {
+                "pricing_model": "cpm",
+                "is_fixed": False,
+                "rate": None,
+                "bid_price": 5,
+                "currency": "USD",
+            }
+        elif case == "unchanged":
+            config["pricing_info"]["rate"] = 12.75
+        elif case == "custom":
+            self.seeded_product.targeting_template = {"selectable_key_value_pairs": {"CxSegments": ["female", "male"]}}
+            self.seeded_tenant.targeting_pricing_rules = {
+                "geo_or_frequency_cap_multiplier": "1.5",
+                "custom_rules": [{"rule_id": "segment", "key": "CxSegments", "multiplier": "2"}],
+            }
+        elif case == "legacy-no-rules":
+            config["pricing_info"] = {"pricing_model": "cpm", "currency": "USD", "rate": 10.2}
+            self.seeded_tenant.targeting_pricing_rules = {}
+        elif case == "soap-audience":
+            self.seeded_product.targeting_template = {"selectable_key_value_pairs": {"CxSegments": ["female", "male"]}}
+            config["targeting_overlay"] = {
+                "geo_countries": ["EE"],
+                "geo_countries_exclude": ["LT"],
+                "custom": {"gam": {"key_value_pairs": {"CxSegments": ["male"]}}},
+            }
+        from src.core.database.repositories import MediaBuyUoW
+
+        self._commit_factory_data()
+        with MediaBuyUoW(self._tenant_id) as uow:
+            assert uow.media_buys is not None
+            uow.media_buys.update_package_config(self.buy_id, self.package_id, config)
+        assert self._session is not None
+        self._session.refresh(self.seeded_package)
+
+    def use_gam_targeting(self, state: str) -> None:
+        from copy import deepcopy
+        from datetime import UTC, datetime, timedelta
+
+        from src.adapters.gam.managers.orders import GAMOrdersManager
+        from src.adapters.gam.managers.targeting import GAMTargetingManager
+        from src.adapters.google_ad_manager import GoogleAdManager
+
+        tomorrow = datetime.now(UTC) + timedelta(days=3)
+        config = deepcopy(self.seeded_package.package_config)
+        config["platform_line_item_id"] = "12345"
+        from src.core.database.repositories import MediaBuyUoW
+
+        with MediaBuyUoW(self._tenant_id) as uow:
+            assert uow.media_buys is not None
+            uow.media_buys.update_package_config(self.buy_id, self.package_id, config)
+        self.gam_line_item: dict[str, Any] = {
+            "id": 12345,
+            "orderId": self.buy_id,
+            "status": "DRAFT" if state == "unstarted" else "DELIVERING",
+            "startDateTime": {
+                "date": {"year": tomorrow.year, "month": tomorrow.month, "day": tomorrow.day},
+                "hour": 0,
+                "minute": 0,
+                "second": 0,
+                "timeZoneID": "UTC",
+            },
+            "stats": {"impressionsDelivered": 0 if state == "unstarted" else 1000, "clicksDelivered": 0},
+            "targeting": {
+                "inventoryTargeting": {"targetedAdUnits": [{"adUnitId": "999", "includeDescendants": True}]},
+                "geoTargeting": {"excludedLocations": [{"id": "2840"}]},
+            },
+            "frequencyCaps": [],
+            "primaryGoal": {"units": 98039, "goalType": "LIFETIME", "unitType": "IMPRESSIONS"},
+            "costPerUnit": {"currencyCode": "USD", "microAmount": 10200000},
+        }
+        self.gam_service = MagicMock()
+        if state == "ambiguous":
+            self.gam_line_item["targeting"]["geoTargeting"]["targetedLocations"] = [{"id": "233"}]
+        self.gam_service.getLineItemsByStatement.side_effect = lambda statement: {
+            "results": [deepcopy(self.gam_line_item)]
+        }
+
+        def update_remote(items: list[dict]) -> list[dict]:
+            self.gam_line_item = deepcopy(items[0])
+            return items
+
+        self.gam_service.updateLineItems.side_effect = update_remote
+        client = MagicMock()
+        client.get_service.return_value = self.gam_service
+        adapter = object.__new__(GoogleAdManager)
+        adapter.manual_approval_required = False
+        adapter.manual_approval_operations = set()
+        adapter.targeting_manager = GAMTargetingManager(
+            self._tenant_id, targeting_config={"custom_targeting_keys": {"unused": "1"}}
+        )
+        adapter.orders_manager = GAMOrdersManager(client)
+        if config.get("targeting_overlay", {}).get("custom"):
+            from types import SimpleNamespace
+
+            gam_client = MagicMock()
+            gam_client.GetService.return_value.getCustomTargetingValuesByStatement.side_effect = lambda statement: (
+                SimpleNamespace(results=[SimpleNamespace(id=102 if "'female'" in statement["query"] else 101)])
+            )
+            adapter.targeting_manager = GAMTargetingManager(
+                self._tenant_id,
+                gam_client=gam_client,
+                targeting_config={"custom_targeting_keys": {"CxSegments": "100"}},
+            )
+            previous = adapter.targeting_manager.build_targeting(Targeting.model_validate(config["targeting_overlay"]))
+            self.gam_line_item["targeting"]["geoTargeting"] = {
+                **previous["geoTargeting"],
+                "excludedLocations": previous["geoTargeting"]["excludedLocations"] + [{"id": "2840"}],
+            }
+
+            def without_types(value: Any) -> Any:
+                if isinstance(value, dict):
+                    return {key: without_types(child) for key, child in value.items() if key != "xsi_type"}
+                if isinstance(value, list):
+                    return [without_types(child) for child in value]
+                return value
+
+            self.gam_line_item["targeting"]["customTargeting"] = {
+                "logicalOperator": "AND",
+                "children": [
+                    {"keyId": 200, "operator": "IS_NOT", "valueIds": [201]},
+                    without_types(previous["customTargeting"]),
+                ],
+            }
+        self.mock["adapter"].return_value = adapter

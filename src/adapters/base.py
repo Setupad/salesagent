@@ -15,6 +15,7 @@ from adcp.types.aliases import Package as ResponsePackage
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from rich.console import Console
 
+from src.adapters.package_targeting import PackageTargetingUpdate
 from src.core.audit_logger import get_audit_logger
 from src.core.enum_helpers import enum_value
 from src.core.errors.codes import ErrorCode
@@ -637,6 +638,14 @@ class AdServerAdapter(ABC):
             Adapters that do not support snapshots should not override this method.
         """
         raise NotImplementedError("Snapshots not supported by this adapter")
+
+    def update_package_targeting(self, update: PackageTargetingUpdate, *, dry_run: bool = False) -> None:
+        from src.core.errors.details import CapabilityRefusalDetails
+        from src.core.exceptions import AdCPCapabilityNotSupportedError
+
+        raise AdCPCapabilityNotSupportedError(
+            details=CapabilityRefusalDetails(capability="update_package_targeting", package_id=update.package_id)
+        )
 
     @abstractmethod
     def update_media_buy(

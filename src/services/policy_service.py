@@ -16,6 +16,7 @@ from sqlalchemy.orm import attributes
 
 from src.core.database.database_session import get_db_session
 from src.core.database.models import CurrencyLimit, Tenant
+from src.core.database.repositories.tenant_config import TenantConfigRepository
 
 
 class ValidationError(Exception):
@@ -409,6 +410,11 @@ class PolicyService:
             # Update product ranking prompt
             if "product_ranking_prompt" in updates:
                 tenant.product_ranking_prompt = updates["product_ranking_prompt"]
+
+            if "targeting_pricing_rules" in updates:
+                TenantConfigRepository(session, tenant_id).update_tenant(
+                    targeting_pricing_rules=updates["targeting_pricing_rules"]
+                )
 
             # Commit all changes
             session.commit()

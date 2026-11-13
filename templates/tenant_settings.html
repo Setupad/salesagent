@@ -1181,6 +1181,8 @@
             </div>
 
             <form id="business-rules-form">
+                <input type="hidden" name="csrf_token" value="{{ targeting_pricing_csrf_token() }}">
+                {% include 'partials/targeting_pricing_settings.html' %}
                 <!-- Budget Controls -->
                 <div class="form-section">
                     <h3>Budget Controls</h3>
@@ -2784,6 +2786,7 @@ result = await client.tools.get_products(brief="video ads")</pre>
 
 <script src="{{ url_for('static', filename='js/tenant_settings.js') }}"></script>
 <script src="{{ url_for('static', filename='js/advertiser-discount.js') }}"></script>
+<script src="{{ url_for('static', filename='js/targeting-pricing-settings.js') }}"></script>
 
 {% if not single_tenant_mode %}
 <!-- Approximated DNS Widget (multi-tenant only) -->

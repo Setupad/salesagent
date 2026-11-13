@@ -7,14 +7,18 @@ for Google Ad Manager orders.
 
 import logging
 from collections.abc import Callable
-from datetime import datetime
-from typing import Any
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, NoReturn
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from googleads import ad_manager
+from zeep.helpers import serialize_object
 
 from src.adapters.gam.frequency import build_frequency_caps
 from src.adapters.gam.utils.error_handler import map_gam_exception
 from src.adapters.gam.utils.timeout_handler import timeout
+from src.adapters.package_targeting import PackageTargetingUpdate
 from src.core.errors.details import CapabilityRefusalDetails
 from src.core.exceptions import (
     AdCPAdapterError,
@@ -30,6 +34,115 @@ logger = logging.getLogger(__name__)
 # Line item type constants for GAM automation
 GUARANTEED_LINE_ITEM_TYPES = {"STANDARD", "SPONSORSHIP"}
 NON_GUARANTEED_LINE_ITEM_TYPES = {"NETWORK", "BULK", "PRICE_PRIORITY", "HOUSE"}
+
+
+def _criterion_value(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _criterion_value(child) for key, child in value.items() if key != "xsi_type"}
+    if isinstance(value, list):
+        return [_criterion_value(child) for child in value]
+    return value
+
+
+def _ambiguous_targeting() -> NoReturn:
+    raise AdCPCapabilityNotSupportedError(
+        details=CapabilityRefusalDetails(capability="ambiguous_buyer_targeting_ownership")
+    )
+
+
+def _subtract_buyer(current: object, buyer: object) -> object:
+    if isinstance(current, dict) and isinstance(buyer, dict):
+        retained = dict(current)
+        for key, value in buyer.items():
+            if key == "xsi_type":
+                continue
+            if key not in retained:
+                _ambiguous_targeting()
+            remainder = _subtract_buyer(retained[key], value)
+            if remainder is None:
+                retained.pop(key)
+            else:
+                retained[key] = remainder
+        return retained or None
+    if isinstance(current, list) and isinstance(buyer, list):
+        retained_items = list(current)
+        for value in buyer:
+            matches = [
+                index for index, item in enumerate(retained_items) if _criterion_value(item) == _criterion_value(value)
+            ]
+            if len(matches) != 1:
+                _ambiguous_targeting()
+            retained_items.pop(matches[0])
+        return retained_items or None
+    if _criterion_value(current) != _criterion_value(buyer):
+        _ambiguous_targeting()
+    return None
+
+
+def _merge_seller_targeting(seller: dict[str, Any], buyer: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(seller)
+    for key, value in buyer.items():
+        previous = merged.get(key)
+        if not previous or _criterion_value(previous) == _criterion_value(value):
+            merged[key] = value
+        elif isinstance(previous, dict) and isinstance(value, dict):
+            merged[key] = _merge_seller_targeting(previous, value)
+        elif key.startswith("excluded") and isinstance(previous, list) and isinstance(value, list):
+            merged[key] = previous + [item for item in value if item not in previous]
+        else:
+            _ambiguous_targeting()
+    return merged
+
+
+def _without_buyer_custom(current: dict[str, Any] | None, buyer: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not buyer:
+        return current
+    if _criterion_value(current) == _criterion_value(buyer):
+        return None
+    if not current or current.get("logicalOperator") != "AND":
+        _ambiguous_targeting()
+    children = list(current["children"])
+    matches = [index for index, child in enumerate(children) if _criterion_value(child) == _criterion_value(buyer)]
+    if len(matches) != 1:
+        _ambiguous_targeting()
+    children.pop(matches[0])
+    return {**current, "children": children} if children else None
+
+
+def _validate_unstarted_rate_change(line_item: dict[str, Any], update: PackageTargetingUpdate) -> None:
+    start = line_item.get("startDateTime") or {}
+    start_date = start.get("date") or {}
+    now = datetime.now(UTC)
+    try:
+        starts_at = datetime(
+            start_date["year"],
+            start_date["month"],
+            start_date["day"],
+            start["hour"],
+            start["minute"],
+            start["second"],
+            tzinfo=ZoneInfo(start["timeZoneID"]),
+        )
+        future = starts_at > now
+    except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
+        future = False
+    stats = line_item.get("stats") or {}
+    if (
+        line_item.get("status") != "DRAFT"
+        or not future
+        or any(stats.get(key, 0) for key in ("impressionsDelivered", "clicksDelivered", "videoCompletionsDelivered"))
+    ):
+        raise AdCPCapabilityNotSupportedError(
+            details=CapabilityRefusalDetails(
+                capability="fixed_rate_change_after_delivery_or_unproven_unstarted", package_id=update.package_id
+            )
+        )
+    if update.pricing_model not in {"cpm", "vcpm", "cpc"} or update.rate is None or update.rate <= 0:
+        raise AdCPCapabilityNotSupportedError(
+            details=CapabilityRefusalDetails(
+                capability="targeting_repricing_model", rejected_value=update.pricing_model
+            )
+        )
 
 
 class GAMOrdersManager:
@@ -1015,6 +1128,70 @@ class GAMOrdersManager:
             if current is None:
                 return default
         return current if current is not None else default
+
+    def update_package_targeting(
+        self,
+        update: PackageTargetingUpdate,
+        targeting: dict[str, Any],
+        previous: dict[str, Any],
+        *,
+        dry_run: bool = False,
+    ) -> None:
+        if not update.platform_line_item_id:
+            raise AdCPCapabilityNotSupportedError(
+                details=CapabilityRefusalDetails(
+                    capability="targeting_update_without_line_item", package_id=update.package_id
+                )
+            )
+        service = self.client_manager.get_service("LineItemService")
+        statement = (
+            ad_manager.StatementBuilder()
+            .Where("id = :lineItemId")
+            .WithBindVariable("lineItemId", int(update.platform_line_item_id))
+        )
+        result = service.getLineItemsByStatement(statement.ToStatement())
+        rows = result["results"] if result and "results" in result else []
+        if not rows:
+            raise AdCPAdapterError()
+        line_item = serialize_object(rows[0], target_cls=dict)
+        if str(line_item.get("orderId")) != update.media_buy_id:
+            raise AdCPAdapterError()
+        old_targeting = line_item.get("targeting") or {}
+        previous_criteria = {key: value for key, value in previous.items() if key != "customTargeting"}
+        seller_criteria = (
+            _subtract_buyer(
+                {key: value for key, value in old_targeting.items() if key != "customTargeting"}, previous_criteria
+            )
+            or {}
+        )
+        if not isinstance(seller_criteria, dict):
+            _ambiguous_targeting()
+        merged = _merge_seller_targeting(
+            seller_criteria, {key: value for key, value in targeting.items() if key != "customTargeting"}
+        )
+        seller_custom = _without_buyer_custom(old_targeting.get("customTargeting"), previous.get("customTargeting"))
+        buyer_custom = targeting.get("customTargeting")
+        if seller_custom and buyer_custom:
+            merged["customTargeting"] = {
+                "xsi_type": "CustomCriteriaSet",
+                "logicalOperator": "AND",
+                "children": [seller_custom, buyer_custom],
+            }
+        elif seller_custom:
+            merged["customTargeting"] = seller_custom
+        elif buyer_custom:
+            merged["customTargeting"] = buyer_custom
+        line_item["targeting"] = merged
+        line_item["frequencyCaps"] = build_frequency_caps(
+            update.implementation_config.get("frequency_caps"), update.targeting_overlay.frequency_cap
+        )
+        if update.rate is not None and update.rate != update.previous_rate:
+            _validate_unstarted_rate_change(line_item, update)
+            line_item["costPerUnit"] = {"currencyCode": update.currency, "microAmount": int(update.rate * 1_000_000)}
+            multiplier = Decimal("1000") if update.pricing_model in {"cpm", "vcpm"} else Decimal("1")
+            line_item["primaryGoal"]["units"] = int(update.budget * multiplier / update.rate)
+        if not dry_run and not service.updateLineItems([line_item]):
+            raise AdCPAdapterError()
 
     def update_line_item_budget(
         self, line_item_id: str, new_budget: float, pricing_model: str, currency: str = "USD", max_retries: int = 5

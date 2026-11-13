@@ -1579,15 +1579,37 @@ class TestUC003UpdateCreativeAssignments:
 class TestUC003UpdateTargetingOverlay:
     """Targeting overlay update obligations."""
 
+    @staticmethod
+    def _stored_package(env, *, product_id="prod_open", targeting_overlay=None):
+        from types import SimpleNamespace
+
+        package = SimpleNamespace(
+            budget=Decimal("1000"),
+            package_config={
+                "product_id": product_id,
+                "targeting_overlay": targeting_overlay or {},
+                "pricing_info": {"pricing_model": "cpm", "currency": "USD", "rate": 10},
+            },
+        )
+        repo = env.mock["uow"].return_value.media_buys
+        repo.get_package.return_value = package
+
+        def persist_config(media_buy_id, package_id, config):
+            package.package_config = config
+
+        repo.update_package_config.side_effect = persist_config
+        product = env.mock["uow"].return_value.products.get_by_id.return_value
+        product.targeting_template = {}
+        product.implementation_config = {}
+        return package
+
     def test_update_targeting_overlay_on_package(self):
         """Targeting overlay replaces existing targeting in package_config.
 
         Covers: UC-003-ALT-UPDATE-TARGETING-OVERLAY-01
         """
         with MediaBuyUpdateEnv(principal_id="principal_test", tenant_id="tenant_test") as env:
-            mock_pkg = MagicMock()
-            mock_pkg.package_config = {"targeting_overlay": {"old": True}}
-            env.mock["uow"].return_value.media_buys.get_package.return_value = mock_pkg
+            mock_pkg = self._stored_package(env, targeting_overlay={"geo_countries": ["CA"]})
 
             identity = env.identity
             req = UpdateMediaBuyRequest(
@@ -1601,17 +1623,12 @@ class TestUC003UpdateTargetingOverlay:
             assert isinstance(result, UpdateMediaBuySuccess)
             # targeting_overlay should have been replaced (stored as Pydantic model or dict)
             stored = mock_pkg.package_config["targeting_overlay"]
-            assert stored is not None
+            assert stored.geo_countries == req.packages[0].targeting_overlay.geo_countries
 
     def test_targeting_update_no_adapter_call(self):
-        """Targeting changes are database-only; no adapter call.
-
-        Covers: UC-003-ALT-UPDATE-TARGETING-OVERLAY-03
-        """
+        """Targeting uses its dedicated adapter action instead of the budget action."""
         with MediaBuyUpdateEnv(principal_id="principal_test", tenant_id="tenant_test") as env:
-            mock_pkg = MagicMock()
-            mock_pkg.package_config = {}
-            env.mock["uow"].return_value.media_buys.get_package.return_value = mock_pkg
+            self._stored_package(env)
 
             identity = env.identity
             req = UpdateMediaBuyRequest(
@@ -1624,6 +1641,11 @@ class TestUC003UpdateTargetingOverlay:
 
             assert isinstance(result, UpdateMediaBuySuccess)
             env.mock["adapter"].return_value.update_media_buy.assert_not_called()
+            targeting_calls = env.mock["adapter"].return_value.update_package_targeting.call_args_list
+            assert [entry.kwargs for entry in targeting_calls] == [{"dry_run": True}, {}]
+            assert all(
+                entry.args[0].targeting_overlay == req.packages[0].targeting_overlay for entry in targeting_calls
+            )
 
     def test_property_list_update_rejected_when_product_disallows(self):
         """Update with property_list against a product where property_targeting_allowed=False
@@ -1727,9 +1749,7 @@ class TestUC003UpdateTargetingOverlay:
         Covers: UC-003-MAIN-14
         """
         with MediaBuyUpdateEnv(principal_id="principal_test", tenant_id="tenant_test") as env:
-            mock_pkg = MagicMock()
-            mock_pkg.package_config = {"product_id": "prod_strict"}
-            env.mock["uow"].return_value.media_buys.get_package.return_value = mock_pkg
+            mock_pkg = self._stored_package(env, product_id="prod_strict")
 
             identity = env.identity
             req = UpdateMediaBuyRequest(
@@ -1776,18 +1796,15 @@ class TestUC003UpdateTargetingOverlay:
                     "list_id": "A",
                 },
             }
-            mock_pkg = MagicMock()
-            mock_pkg.package_config = {
-                "product_id": "prod_open",
-                "targeting_overlay": dict(existing_overlay),  # copy so test isn't aliased
-            }
-            env.mock["uow"].return_value.media_buys.get_package.return_value = mock_pkg
+            mock_pkg = self._stored_package(env, targeting_overlay=existing_overlay)
 
             # Product allows property targeting so the validation guard doesn't fire
             # (this test is about the replace semantic, not the allow/deny gate).
             mock_product = MagicMock()
             mock_product.product_id = "prod_open"
             mock_product.property_targeting_allowed = True
+            mock_product.targeting_template = {}
+            mock_product.implementation_config = {}
             env.mock["uow"].return_value.products.get_by_id.return_value = mock_product
 
             identity = env.identity
