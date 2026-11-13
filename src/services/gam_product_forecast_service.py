@@ -31,8 +31,6 @@ def build_package_forecast_line_item(
     if any(value for name, value in template.items() if name != "selectable_key_value_pairs"):
         raise ValueError("Products with targeting templates require a forecast provider that resolves their defaults.")
     config = product.effective_implementation_config
-    if config.get("custom_targeting") or config.get("custom_targeting_keys") or config.get("excluded_ad_unit_ids"):
-        raise ValueError("Custom product targeting cannot be forecast exactly by this provider.")
     line_item = build_forecast_line_item(product, currency=pricing.currency, start_time=package.start_time)
     line_item["lineItemType"] = PricingCompatibility.select_line_item_type(
         pricing.pricing_model, getattr(product, "delivery_type", None) == "guaranteed"
@@ -42,7 +40,7 @@ def build_package_forecast_line_item(
     violations = validate_selectable_custom_targeting(product, package.targeting_overlay)
     if violations:
         raise ValueError("; ".join(violations))
-    line_item["targeting"].update(_package_overlay_targeting(package, targeting_manager))
+    line_item["targeting"].update(_package_targeting(config, package, targeting_manager))
     caps = build_frequency_caps(
         config.get("frequency_caps"),
         package.targeting_overlay.frequency_cap if package.targeting_overlay else None,
@@ -62,6 +60,33 @@ def build_package_forecast_line_item(
     for boundary, value in (("startDateTime", package.start_time), ("endDateTime", package.end_time)):
         line_item[boundary] = _to_gam_datetime(value.astimezone(UTC), "UTC")
     return line_item
+
+
+def _package_targeting(config: dict[str, Any], package: PackageForecastInput, manager: Any) -> dict[str, Any]:
+    targeting = _package_overlay_targeting(package, manager)
+    custom_groups = []
+    for field in ("custom_targeting", "custom_targeting_keys"):
+        if config.get(field):
+            if manager is None:
+                raise ValueError("Product custom targeting is unavailable.")
+            criteria = manager.build_product_custom_targeting(config[field])
+            if not criteria:
+                raise ValueError("Product custom targeting did not resolve to GAM criteria.")
+            custom_groups.append(criteria)
+    if targeting.get("customTargeting"):
+        custom_groups.append(targeting["customTargeting"])
+    if custom_groups:
+        targeting["customTargeting"] = (
+            custom_groups[0]
+            if len(custom_groups) == 1
+            else {"xsi_type": "CustomCriteriaSet", "logicalOperator": "AND", "children": custom_groups}
+        )
+    if config.get("excluded_ad_unit_ids"):
+        targeting["inventoryTargeting"] = {
+            **_build_inventory_targeting(config).get("inventoryTargeting", {}),
+            "excludedAdUnits": [{"adUnitId": str(unit_id)} for unit_id in config["excluded_ad_unit_ids"]],
+        }
+    return targeting
 
 
 def _package_overlay_targeting(package: PackageForecastInput, manager: Any) -> dict[str, Any]:

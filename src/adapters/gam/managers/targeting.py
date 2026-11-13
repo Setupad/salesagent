@@ -384,6 +384,19 @@ class GAMTargetingManager:
             logger.error(f"Failed to get/create custom targeting value '{value_name}': {e}", exc_info=True)
             raise AdCPAdapterError(internal_detail=e) from e
 
+    def build_product_custom_targeting(self, config: dict[str, Any]) -> dict[str, Any]:
+        if "children" in config and "logicalOperator" in config:
+            return config
+        if not {"groups", "include", "exclude"} & config.keys():
+            resolved = {}
+            for key, value in config.items():
+                negative = key.startswith("NOT_")
+                name = key[4:] if negative else key
+                key_id = name if name.isdigit() else self.resolve_custom_targeting_key_id(name)
+                resolved[f"NOT_{key_id}" if negative else key_id] = value
+            config = resolved
+        return self._build_custom_targeting_structure(config)
+
     def _build_custom_targeting_structure(
         self, custom_targeting_dict: dict[str, Any], logical_operator: str = "AND"
     ) -> dict[str, Any]:

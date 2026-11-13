@@ -42,6 +42,24 @@ Feature: Check an exact package through product refinement
       | LV and Cxense Female |
       | Cxense Female       |
 
+  @T-package-forecast-product-targeting
+  Scenario Outline: Refine a product with base section targeting and buyer overlays
+    Given a fixed vCPM forecast product with base section targeting and "<overlay>"
+    And GAM reports 120000 matched, 87500 available, and 130000 possible impressions
+    When the buyer refines the product at vCPM 10 USD with budget 25000 from "2026-11-13T00:00:00Z" to "2026-11-13T23:59:59Z"
+    Then the package refinement is position-matched and applied to the same product with the exact flight
+    And the package availability forecast reports 87500 impressions as unavailable without a point budget
+    And GAM receives a STANDARD vCPM line item with a lifetime goal of 2500000 viewable impressions
+    And GAM retains the base section targeting and every requested overlay without creating targeting values
+    And the package check serves version "3.1" without changing the base product or creating a media buy
+
+    Examples:
+      | overlay             |
+      | none                |
+      | cookies             |
+      | LV                  |
+      | LV and Cxense Female |
+
   @T-package-forecast-missing-value
   Scenario: Refuse a selectable segment that is missing from GAM without creating it
     Given a fixed vCPM forecast product with buyer-selectable targeting for "missing Cxense Female"

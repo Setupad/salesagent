@@ -290,6 +290,95 @@ def test_package_forecast_custom_value_lookup_never_creates(found: bool) -> None
     service.createCustomTargetingValues.assert_not_called()
 
 
+@pytest.mark.parametrize("config_key", ["custom_targeting", "custom_targeting_keys"])
+@pytest.mark.parametrize("overlay_kind", ["none", "cap", "geo", "custom"])
+def test_package_forecast_preserves_product_custom_targeting(config_key: str, overlay_kind: str) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from src.adapters.gam.managers.targeting import GAMTargetingManager
+
+    class TargetedProduct(FakeProduct):
+        targeting_template = {"selectable_key_value_pairs": {"segment": {"values": ["female"]}}}
+
+        @property
+        def effective_implementation_config(self):
+            return {
+                **super().effective_implementation_config,
+                config_key: {"include": {"1234": ["5678"]}, "exclude": {"1234": ["9012"]}, "operator": "OR"},
+                "excluded_ad_unit_ids": ["999"],
+            }
+
+    overlays = {
+        "none": None,
+        "cap": Targeting(
+            frequency_cap={"max_impressions": 1, "per": "cookies", "window": {"interval": 1, "unit": "days"}}
+        ),
+        "geo": Targeting(geo_countries=["LV"]),
+        "custom": Targeting(custom={"gam": {"key_value_pairs": {"segment": ["female"]}}}),
+    }
+    client = Mock()
+    client.GetService.return_value.getCustomTargetingValuesByStatement.return_value = SimpleNamespace(
+        results=[SimpleNamespace(id=789)]
+    )
+    manager = GAMTargetingManager(
+        "test",
+        gam_client=client,
+        targeting_config={"custom_targeting_keys": {"segment": "1234"}},
+        allow_value_creation=False,
+    )
+    package = PackageForecastInput(
+        pricing_option_id="fixed",
+        budget=100000,
+        start_time="2026-11-13T00:00:00+02:00",
+        end_time="2026-11-13T23:59:59+02:00",
+        targeting_overlay=overlays[overlay_kind],
+    )
+    product = TargetedProduct()
+    line_item = build_package_forecast_line_item(
+        product,
+        package,
+        VcpmPricingOption(pricing_option_id="fixed", currency="EUR", fixed_price=5),
+        targeting_manager=manager,
+    )
+    base_custom = {
+        "xsi_type": "CustomCriteriaSet",
+        "logicalOperator": "OR",
+        "children": [
+            {"xsi_type": "CustomCriteria", "keyId": 1234, "operator": "IS", "valueIds": [5678]},
+            {"xsi_type": "CustomCriteria", "keyId": 1234, "operator": "IS_NOT", "valueIds": [9012]},
+        ],
+    }
+    expected_custom = base_custom
+    if overlay_kind == "custom":
+        expected_custom = {
+            "xsi_type": "CustomCriteriaSet",
+            "logicalOperator": "AND",
+            "children": [
+                base_custom,
+                {
+                    "xsi_type": "CustomCriteriaSet",
+                    "logicalOperator": "AND",
+                    "children": [{"xsi_type": "CustomCriteria", "keyId": 1234, "operator": "IS", "valueIds": [789]}],
+                },
+            ],
+        }
+    assert line_item["targeting"]["customTargeting"] == expected_custom
+    assert line_item["targeting"]["inventoryTargeting"] == {
+        "targetedAdUnits": [{"adUnitId": "123", "includeDescendants": False}],
+        "targetedPlacementIds": [456],
+        "excludedAdUnits": [{"adUnitId": "999"}],
+    }
+    if overlay_kind == "geo":
+        assert line_item["targeting"]["geoTargeting"] == {"targetedLocations": [{"id": "2428"}]}
+    if overlay_kind == "cap":
+        assert line_item["frequencyCaps"] == [{"maxImpressions": 1, "numTimeUnits": 1, "timeUnit": "DAY"}]
+    discovery = build_forecast_line_item(product, currency="EUR", start_time=package.start_time)
+    assert "customTargeting" not in discovery["targeting"]
+    assert "excludedAdUnits" not in discovery["targeting"]["inventoryTargeting"]
+    client.GetService.return_value.createCustomTargetingValues.assert_not_called()
+
+
 def test_package_forecast_loads_latvia_country_mapping() -> None:
     from src.adapters.gam.managers.targeting import GAMTargetingManager
 

@@ -21,7 +21,9 @@ class PackageForecastEnv(ProductEnv):
         "gam_client": "src.adapters.gam.client.GAMClientManager",
     }
 
-    def seed_package_product(self, adapter: str, pricing_model: str = "cpm", overlay: str = "") -> None:
+    def seed_package_product(
+        self, adapter: str, pricing_model: str = "cpm", overlay: str = "", product_targeting: bool = False
+    ) -> None:
         tenant = TenantFactory(tenant_id=self._tenant_id, ad_server=adapter)
         PrincipalFactory(tenant=tenant, principal_id=self._principal_id)
         AdapterConfigFactory(
@@ -29,7 +31,7 @@ class PackageForecastEnv(ProductEnv):
             adapter_type="google_ad_manager" if adapter == "gam" else adapter,
             gam_network_code="123456" if adapter == "gam" else None,
             gam_refresh_token="test-refresh-token" if adapter == "gam" else None,
-            custom_targeting_keys={"CxSegments": "1234"},
+            custom_targeting_keys={"CxSegments": "1234", "section": "2345"},
         )
         now = datetime.now(UTC)
         self.product = ProductFactory(
@@ -40,6 +42,11 @@ class PackageForecastEnv(ProductEnv):
             implementation_config={
                 "targeted_ad_unit_ids": ["123"],
                 "creative_placeholders": [{"width": 300, "height": 250}],
+                **(
+                    {"custom_targeting_keys": {"section": ["tornis"]}, "excluded_ad_unit_ids": ["999"]}
+                    if product_targeting
+                    else {}
+                ),
             },
             forecast={
                 "forecast_range_unit": "availability",
@@ -54,10 +61,20 @@ class PackageForecastEnv(ProductEnv):
         self.package_overlay = {"geo_countries": ["LV"]} if overlay.startswith("LV") else {}
         if "Cxense Female" in overlay:
             self.package_overlay["custom"] = {"gam": {"key_value_pairs": {"CxSegments": ["female"]}}}
+        if overlay == "cookies":
+            self.package_overlay["frequency_cap"] = {
+                "max_impressions": 1,
+                "per": "cookies",
+                "window": {"interval": 1, "unit": "days"},
+            }
         self.mock[
             "gam_client"
-        ].return_value.get_client.return_value.GetService.return_value.getCustomTargetingValuesByStatement.return_value = SimpleNamespace(
-            results=[] if "missing" in overlay else [SimpleNamespace(id=5678)]
+        ].return_value.get_client.return_value.GetService.return_value.getCustomTargetingValuesByStatement.side_effect = (
+            lambda statement: SimpleNamespace(
+                results=[]
+                if "missing" in overlay
+                else [SimpleNamespace(id=6789 if "2345" in statement["query"] else 5678)]
+            )
         )
         self.base_state = deepcopy(
             (self.product.targeting_template, self.product.implementation_config, self.product.forecast)
@@ -103,26 +120,56 @@ class PackageForecastEnv(ProductEnv):
         ]
 
     def assert_exact_targeting(self) -> None:
+        from unittest.mock import call
+
         manager = self.mock["gam_client"].return_value
         targeting = manager.get_service.return_value.getAvailabilityForecast.call_args.args[0]["lineItem"]["targeting"]
         if "geo_countries" in self.package_overlay:
             assert targeting["geoTargeting"] == {"targetedLocations": [{"id": "2428"}]}
         else:
             assert "geoTargeting" not in targeting
-        if "custom" in self.package_overlay:
-            assert targeting["customTargeting"] == {
-                "xsi_type": "CustomCriteriaSet",
-                "logicalOperator": "AND",
-                "children": [{"xsi_type": "CustomCriteria", "keyId": 1234, "operator": "IS", "valueIds": [5678]}],
-            }
-            service = manager.get_client.return_value.GetService.return_value
-            service.getCustomTargetingValuesByStatement.assert_called_once_with(
-                {"query": "WHERE customTargetingKeyId = 1234 AND name = 'female'"}
+        custom_groups = []
+        lookups = []
+        if self.product.implementation_config.get("custom_targeting_keys"):
+            custom_groups.append(
+                {
+                    "xsi_type": "CustomCriteriaSet",
+                    "logicalOperator": "AND",
+                    "children": [{"xsi_type": "CustomCriteria", "keyId": 2345, "operator": "IS", "valueIds": [6789]}],
+                }
             )
+            lookups.append(call({"query": "WHERE customTargetingKeyId = 2345 AND name = 'tornis'"}))
+            assert targeting["inventoryTargeting"]["excludedAdUnits"] == [{"adUnitId": "999"}]
+        if "custom" in self.package_overlay:
+            custom_groups.append(
+                {
+                    "xsi_type": "CustomCriteriaSet",
+                    "logicalOperator": "AND",
+                    "children": [{"xsi_type": "CustomCriteria", "keyId": 1234, "operator": "IS", "valueIds": [5678]}],
+                }
+            )
+            lookups.append(call({"query": "WHERE customTargetingKeyId = 1234 AND name = 'female'"}))
+        if custom_groups:
+            assert targeting["customTargeting"] == (
+                custom_groups[0]
+                if len(custom_groups) == 1
+                else {
+                    "xsi_type": "CustomCriteriaSet",
+                    "logicalOperator": "AND",
+                    "children": custom_groups,
+                }
+            )
+            service = manager.get_client.return_value.GetService.return_value
+            assert service.getCustomTargetingValuesByStatement.call_args_list == lookups[::-1]
             service.createCustomTargetingValues.assert_not_called()
         else:
             assert "customTargeting" not in targeting
             manager.get_client.assert_not_called()
+        line_item = manager.get_service.return_value.getAvailabilityForecast.call_args.args[0]["lineItem"]
+        if "frequency_cap" in self.package_overlay:
+            assert line_item["frequencyCaps"] == [{"maxImpressions": 1, "numTimeUnits": 1, "timeUnit": "DAY"}]
+        else:
+            assert "frequencyCaps" not in line_item
 
     def assert_missing_value_not_forecast(self) -> None:
         manager = self.mock["gam_client"].return_value
@@ -159,6 +206,11 @@ def vcpm_package_product(ctx: dict) -> None:
 @given(parsers.parse('a fixed vCPM forecast product with buyer-selectable targeting for "{overlay}"'))
 def targeted_package_product(ctx: dict, overlay: str) -> None:
     ctx["env"].seed_package_product("gam", pricing_model="vcpm", overlay=overlay)
+
+
+@given(parsers.parse('a fixed vCPM forecast product with base section targeting and "{overlay}"'))
+def base_targeted_package_product(ctx: dict, overlay: str) -> None:
+    ctx["env"].seed_package_product("gam", pricing_model="vcpm", overlay=overlay, product_targeting=True)
 
 
 @given(parsers.parse("GAM reports {matched:d} matched, {available:d} available, and {possible:d} possible impressions"))
@@ -244,6 +296,7 @@ def exact_vcpm_request(ctx: dict) -> None:
 
 
 @then("GAM receives every requested country and buyer-selectable segment without creating targeting values")
+@then("GAM retains the base section targeting and every requested overlay without creating targeting values")
 def exact_package_targeting(ctx: dict) -> None:
     ctx["env"].assert_exact_targeting()
 

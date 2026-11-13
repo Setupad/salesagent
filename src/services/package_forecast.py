@@ -64,17 +64,23 @@ def _forecast_package(
     from src.adapters.gam.managers.targeting import GAMTargetingManager
 
     client = GAMClientManager(AdapterConfigRepository.get_gam_config(config), config.gam_network_code)
-    targeting_manager = GAMTargetingManager(
-        identity.tenant_id,
-        gam_client=client.get_client() if package.targeting_overlay and package.targeting_overlay.custom else None,
-        targeting_config=AdapterConfigRepository.get_gam_targeting_config(config),
-        allow_value_creation=False,
-    )
     with ProductUoW(identity.tenant_id) as uow:
         assert uow.products is not None
         stored_product = uow.products.get_by_id(product.product_id)
         if stored_product is None:
             raise AdCPProductNotFoundError()
+        implementation = stored_product.effective_implementation_config
+        needs_custom_values = (
+            implementation.get("custom_targeting")
+            or implementation.get("custom_targeting_keys")
+            or (package.targeting_overlay and package.targeting_overlay.custom)
+        )
+        targeting_manager = GAMTargetingManager(
+            identity.tenant_id,
+            gam_client=client.get_client() if needs_custom_values else None,
+            targeting_config=AdapterConfigRepository.get_gam_targeting_config(config),
+            allow_value_creation=False,
+        )
         line_item = build_package_forecast_line_item(
             stored_product, package, pricing, targeting_manager=targeting_manager
         )
