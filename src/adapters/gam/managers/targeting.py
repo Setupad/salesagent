@@ -397,6 +397,25 @@ class GAMTargetingManager:
             config = resolved
         return self._build_custom_targeting_structure(config)
 
+    def add_product_custom_targeting(self, targeting: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+        """Combine product and buyer custom criteria without weakening either."""
+        custom_groups = []
+        for field in ("custom_targeting", "custom_targeting_keys"):
+            if config.get(field):
+                criteria = self.build_product_custom_targeting(config[field])
+                if not criteria:
+                    raise AdCPConfigurationError(field=field)
+                custom_groups.append(criteria)
+        if targeting.get("customTargeting"):
+            custom_groups.append(targeting["customTargeting"])
+        if custom_groups:
+            targeting["customTargeting"] = (
+                custom_groups[0]
+                if len(custom_groups) == 1
+                else {"xsi_type": "CustomCriteriaSet", "logicalOperator": "AND", "children": custom_groups}
+            )
+        return targeting
+
     def _build_custom_targeting_structure(
         self, custom_targeting_dict: dict[str, Any], logical_operator: str = "AND"
     ) -> dict[str, Any]:

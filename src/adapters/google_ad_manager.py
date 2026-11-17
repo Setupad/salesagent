@@ -633,11 +633,14 @@ class GoogleAdManager(AdServerAdapter):
 
         self.log(f"✓ Created GAM Order ID: {order_id}")
 
-        # Build targeting for each package (per AdCP spec, targeting is at package level)
+        # Build package targeting from buyer overlays and product criteria.
         package_targeting = {}
         for package in packages:
-            if package.targeting_overlay:
-                package_targeting[package.package_id] = self._build_targeting(package.targeting_overlay)
+            targeting = self._build_targeting(package.targeting_overlay) if package.targeting_overlay else {}
+            product_config = products_map[package.package_id]
+            package_targeting[package.package_id] = self.targeting_manager.add_product_custom_targeting(
+                targeting, cast(dict[str, Any], product_config["implementation_config"])
+            )
 
         # Build placement_targeting_map from all products' impl_configs (adcp#208)
         # This maps placement_id → targeting_name for creative-level targeting

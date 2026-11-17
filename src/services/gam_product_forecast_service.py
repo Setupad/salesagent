@@ -64,23 +64,10 @@ def build_package_forecast_line_item(
 
 def _package_targeting(config: dict[str, Any], package: PackageForecastInput, manager: Any) -> dict[str, Any]:
     targeting = _package_overlay_targeting(package, manager)
-    custom_groups = []
-    for field in ("custom_targeting", "custom_targeting_keys"):
-        if config.get(field):
-            if manager is None:
-                raise ValueError("Product custom targeting is unavailable.")
-            criteria = manager.build_product_custom_targeting(config[field])
-            if not criteria:
-                raise ValueError("Product custom targeting did not resolve to GAM criteria.")
-            custom_groups.append(criteria)
-    if targeting.get("customTargeting"):
-        custom_groups.append(targeting["customTargeting"])
-    if custom_groups:
-        targeting["customTargeting"] = (
-            custom_groups[0]
-            if len(custom_groups) == 1
-            else {"xsi_type": "CustomCriteriaSet", "logicalOperator": "AND", "children": custom_groups}
-        )
+    if any(config.get(field) for field in ("custom_targeting", "custom_targeting_keys")):
+        if manager is None:
+            raise ValueError("Product custom targeting is unavailable.")
+        manager.add_product_custom_targeting(targeting, config)
     if config.get("excluded_ad_unit_ids"):
         targeting["inventoryTargeting"] = {
             **_build_inventory_targeting(config).get("inventoryTargeting", {}),
