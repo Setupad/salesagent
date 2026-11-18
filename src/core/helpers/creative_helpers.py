@@ -513,21 +513,22 @@ IMPRESSION_TRACKER_ASSET_IDS = {
 
 
 def extract_media_url_and_dimensions(
-    creative_data: dict[str, Any], format_spec: Any | None
+    creative_data: dict[str, Any],
+    format_spec: Any | None,
+    format_parameters: dict[str, Any] | None = None,
 ) -> tuple[str | None, int | None, int | None]:
     """Extract media URL and dimensions from creative data.
 
     All production creatives now use AdCP v2.4+ format with data.assets[asset_id]
     containing typed asset objects per the creative format specification.
 
-    Extraction priority:
-    1. Format spec assets with asset_type in {image, video, audio}
-    2. Known media asset IDs (fallback allowlist)
-    3. Root-level 'url', 'width', 'height' fields (legacy/simple creative fallback)
+    Explicit format parameters take precedence for dimensions. Remaining values
+    come from format-defined media assets, known media asset IDs, then root fields.
 
     Args:
         creative_data: Creative data dict from database
         format_spec: Format specification with assets (or deprecated assets_required)
+        format_parameters: Persisted dimensions from the creative's format reference.
 
     Returns:
         Tuple of (url, width, height). Values are None if not found.
@@ -543,8 +544,12 @@ def extract_media_url_and_dimensions(
     from adcp.utils import get_individual_assets, has_assets
 
     url = None
-    width = None
-    height = None
+    width = (
+        int(format_parameters["width"]) if format_parameters and format_parameters.get("width") is not None else None
+    )
+    height = (
+        int(format_parameters["height"]) if format_parameters and format_parameters.get("height") is not None else None
+    )
 
     # Priority 1: Use format spec to find media assets
     if creative_data.get("assets") and format_spec and has_assets(format_spec):

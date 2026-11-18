@@ -56,6 +56,23 @@ Creatives requiring review appear in Admin UI > Creatives:
 - Image formats: JPG, PNG, GIF
 - HTML5 creatives (zip bundles)
 
+For parameterized `display_html` and `display_js` creatives, provide both dimensions
+in `format_id`:
+
+```json
+{
+  "agent_url": "https://creative.adcontextprotocol.org",
+  "id": "display_html",
+  "width": 300,
+  "height": 600
+}
+```
+
+The seller preserves these parameters in preview requests and uses them for
+ad-server uploads. Preview dimensions do not override explicit format dimensions.
+See the [AdCP 3.1.1 format reference schema](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/dist/schemas/3.1.1/core/format-id.json).
+Conformance storyboard coverage for this parameter-preservation fix: ungraded.
+
 ### Video
 
 - VAST tags (URL reference)

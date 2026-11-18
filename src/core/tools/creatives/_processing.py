@@ -503,7 +503,7 @@ def _update_existing_creative(
                         lambda: run_async_in_sync_context(
                             registry.preview_creative(
                                 agent_url=format_obj.agent_url,
-                                format_id=format_id_str,
+                                format_id=creative_format,
                                 creative_manifest=creative_manifest,
                             )
                         )
@@ -856,7 +856,7 @@ def _create_new_creative(
                         lambda: run_async_in_sync_context(
                             registry.preview_creative(
                                 agent_url=format_obj.agent_url,
-                                format_id=format_id_str,
+                                format_id=creative_format,
                                 creative_manifest=creative_manifest,
                             )
                         )

@@ -29,6 +29,7 @@ from typing import Any
 # FIXME(#1388): ListCreativeFormatsRequest has a local subclass; import from src.core.schemas (Pattern #7/#4).
 from adcp import ListCreativeFormatsRequest
 from adcp.types import AssetContentType as AssetType
+from adcp.types import FormatId as LibraryFormatId
 from pydantic import ValidationError
 
 from src.core.config import get_settings
@@ -993,7 +994,7 @@ class CreativeAgentRegistry:
     async def preview_creative(
         self,
         agent_url: str,
-        format_id: str,
+        format_id: str | LibraryFormatId,
         creative_manifest: dict[str, Any],
         *,
         tenant_id: str | None = None,
@@ -1002,7 +1003,7 @@ class CreativeAgentRegistry:
 
         Args:
             agent_url: URL of the creative agent
-            format_id: Format ID for the creative
+            format_id: Format reference with dimensions, or an unparameterized format ID.
             creative_manifest: Complete creative manifest with all required assets.
                 Assets MUST be a dictionary keyed by asset_id from format's asset_requirements.
                 Example: {
@@ -1039,6 +1040,7 @@ class CreativeAgentRegistry:
         # this seller has a ``TOOLS`` row for the name: that answers "does this seller
         # SERVE it", which is False for every tool we only ever CALL, ``get_signals``
         # included.
+        format_ref = FormatId(agent_url=agent_url, id=format_id) if isinstance(format_id, str) else format_id
         return await call_operator_mcp_tool(
             _connection_agent_url(agent_url),
             "preview_creative",
@@ -1051,7 +1053,7 @@ class CreativeAgentRegistry:
                 # connection alias. AnyUrl serialization yields the
                 # trailing-slash form for path-less URLs — verified tolerated
                 # by the pinned reference agent (probe 2026-07-13).
-                "format_id": FormatId(agent_url=agent_url, id=format_id).model_dump(mode="json"),
+                "format_id": format_ref.model_dump(mode="json", exclude_none=True),
                 "creative_manifest": creative_manifest,
             },
             label="the creative agent",

@@ -138,8 +138,8 @@ def _build_creative_data(creative: CreativeAsset, url: str | None) -> dict[str, 
     data: dict[str, Any] = {
         "url": url,
         "click_url": getattr(creative, "click_url", None),
-        "width": getattr(creative, "width", None),
-        "height": getattr(creative, "height", None),
+        "width": creative.format_id.width or getattr(creative, "width", None),
+        "height": creative.format_id.height or getattr(creative, "height", None),
         "duration": getattr(creative, "duration", None),
     }
     if creative.assets:
