@@ -73,6 +73,26 @@ ad-server uploads. Preview dimensions do not override explicit format dimensions
 See the [AdCP 3.1.1 format reference schema](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/dist/schemas/3.1.1/core/format-id.json).
 Conformance storyboard coverage for this parameter-preservation fix: ungraded.
 
+Provide executable content in `assets`, using `asset_type: "html"` for
+`display_html` or `asset_type: "javascript"` for `display_js`. For example:
+
+```json
+{
+  "js_creative": {
+    "asset_type": "javascript",
+    "content": "<script src='https://ad.example.com/tag.js?click={CLICK_URL}&cb={CACHEBUSTER}'></script>"
+  }
+}
+```
+
+GAM receives this content as a `ThirdPartyCreative` snippet. The adapter replaces
+`{CLICK_URL}` with `%%CLICK_URL_ESC%%` and `{CACHEBUSTER}` with `%%CACHEBUSTER%%`.
+HTML and JavaScript creatives require content and dimensions, without a media URL.
+Their preview URLs remain in `preview_response` and never replace the uploaded content.
+See [AdCP 3.1.1 third-party tags](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/docs/creative/channels/display.mdx#third-party-tag-formats)
+and [universal macros](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/docs/creative/universal-macros.mdx).
+Conformance storyboard coverage for this content-conversion fix: ungraded.
+
 ### Video
 
 - VAST tags (URL reference)

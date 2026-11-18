@@ -512,6 +512,24 @@ IMPRESSION_TRACKER_ASSET_IDS = {
 }
 
 
+def extract_creative_snippet(
+    creative_data: dict[str, Any], format_id: str | None = None
+) -> tuple[str | None, str | None]:
+    """Extract executable content without treating a preview URL as an asset."""
+    for asset in (creative_data.get("assets") or {}).values():
+        asset_type = asset_value_attr(asset, "asset_type")
+        if asset_type in ("html", "javascript"):
+            content = asset_value_attr(asset, "content")
+            return content if content and content.strip() else None, asset_type
+
+    snippet = creative_data.get("snippet")
+    if snippet and snippet.strip():
+        return snippet, creative_data.get("snippet_type") or _detect_snippet_type(snippet)
+
+    expected_type = {"display_html": "html", "display_js": "javascript"}.get(format_id or "")
+    return None, expected_type
+
+
 def extract_media_url_and_dimensions(
     creative_data: dict[str, Any],
     format_spec: Any | None,

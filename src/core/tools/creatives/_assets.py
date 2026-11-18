@@ -13,6 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from src.core.exceptions import AdCPAdapterError
 from src.core.helpers.creative_helpers import asset_value_attr as _extract_attr_from_asset_value
+from src.core.helpers.creative_helpers import extract_creative_snippet
 
 #: The typed asset map ``Creative.assets`` inherits from the library, as a validator. The one
 #: place a stored or agent-produced asset map is checked against the pinned shape: on the
@@ -157,3 +158,25 @@ def _build_creative_data(creative: CreativeAsset, url: str | None) -> dict[str, 
     if provenance is not None:
         data["provenance"] = provenance
     return data
+
+
+def _apply_creative_preview(data: dict[str, Any], preview_result: dict[str, Any], format_id: str) -> list[str]:
+    """Store previews without substituting them for HTML or JavaScript content."""
+    data["preview_response"] = preview_result
+    changes = ["preview_response"]
+    renders = preview_result["previews"][0].get("renders", [])
+    if not renders:
+        return changes
+
+    first_render = renders[0]
+    _, snippet_type = extract_creative_snippet(data, format_id)
+    if first_render.get("preview_url") and not data.get("url") and snippet_type not in ("html", "javascript"):
+        data["url"] = first_render["preview_url"]
+        changes.append("url")
+
+    dimensions = first_render.get("dimensions", {})
+    for field in ("width", "height", "duration"):
+        if dimensions.get(field) and not data.get(field):
+            data[field] = dimensions[field]
+            changes.append(field)
+    return changes

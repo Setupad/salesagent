@@ -218,7 +218,6 @@ class GAMCreativesManager:
                 # DEBUG: Log the exact creative being sent to GAM
                 logger.info(f"[DEBUG] Creating creative with fields: {list(creative.keys())}")
                 logger.info(f"[DEBUG] Creative type: {creative.get('xsi_type')}")
-                logger.info(f"[DEBUG] Creative data: {creative}")
                 created_creatives = creative_service.createCreatives([creative])
                 if not created_creatives:
                     logger.error(f"Failed to create creative {asset['creative_id']} - no creatives returned")
@@ -632,6 +631,8 @@ class GAMCreativesManager:
 
     def _create_third_party_creative(self, asset: dict[str, Any]) -> dict[str, Any]:
         """Create a third-party creative for GAM."""
+        from ..utils.macros import substitute_macros
+
         width, height = self._get_creative_dimensions(asset)
 
         # Use snippet if available (AdCP v1.3+), otherwise fall back to URL
@@ -644,7 +645,7 @@ class GAMCreativesManager:
             "name": asset.get("name", f"AdCP Creative {asset.get('creative_id', 'unknown')}"),
             "advertiserId": self.advertiser_id,
             "size": {"width": width, "height": height},
-            "snippet": snippet,
+            "snippet": substitute_macros(snippet),
         }
 
         self._add_tracking_urls_to_creative(creative, asset)

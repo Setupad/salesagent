@@ -34,7 +34,13 @@ from src.core.security.outbound_http import OperatorEndpoint, OutboundError
 from src.core.tenant_context import TenantContext
 from src.core.validation_helpers import run_async_in_sync_context
 
-from ._assets import _build_creative_data, _extract_message_from_assets, _extract_url_from_assets, _generative_assets
+from ._assets import (
+    _apply_creative_preview,
+    _build_creative_data,
+    _extract_message_from_assets,
+    _extract_url_from_assets,
+    _generative_assets,
+)
 
 if TYPE_CHECKING:
     from src.core.database.repositories.creative import CreativeRepository
@@ -511,41 +517,7 @@ def _update_existing_creative(
 
                 # Extract preview data and store in data field
                 if preview_result and preview_result.get("previews"):
-                    # Store full preview response for UI (per AdCP PR #119)
-                    # This preserves all variants and renders for UI display
-                    data["preview_response"] = preview_result
-                    changes.append("preview_response")
-
-                    # Also extract primary preview URL for backward compatibility
-                    first_preview = preview_result["previews"][0]
-                    renders = first_preview.get("renders", [])
-                    if renders:
-                        first_render = renders[0]
-
-                        # Store preview URL from render ONLY if we don't already have a URL from assets
-                        # This preserves user-provided URLs in assets instead of overwriting with preview URLs
-                        if first_render.get("preview_url") and not data.get("url"):
-                            data["url"] = first_render["preview_url"]
-                            changes.append("url")
-                            logger.info(f"[sync_creatives] Got preview URL from creative agent: {data['url']}")
-                        elif data.get("url"):
-                            logger.info(
-                                "[sync_creatives] Preserving user-provided URL from assets, "
-                                "not overwriting with preview URL"
-                            )
-
-                        # Extract dimensions from dimensions object
-                        # Only use preview dimensions if not already provided by user
-                        dimensions = first_render.get("dimensions", {})
-                        if dimensions.get("width") and not data.get("width"):
-                            data["width"] = dimensions["width"]
-                            changes.append("width")
-                        if dimensions.get("height") and not data.get("height"):
-                            data["height"] = dimensions["height"]
-                            changes.append("height")
-                        if dimensions.get("duration") and not data.get("duration"):
-                            data["duration"] = dimensions["duration"]
-                            changes.append("duration")
+                    changes.extend(_apply_creative_preview(data, preview_result, creative_format.id))
 
                 logger.info(
                     f"[sync_creatives] Preview data populated for update: "
@@ -864,34 +836,7 @@ def _create_new_creative(
 
                 # Extract preview data and store in data field
                 if preview_result and preview_result.get("previews"):
-                    # Store full preview response for UI (per AdCP PR #119)
-                    # This preserves all variants and renders for UI display
-                    data["preview_response"] = preview_result
-
-                    # Also extract primary preview URL for backward compatibility
-                    first_preview = preview_result["previews"][0]
-                    renders = first_preview.get("renders", [])
-                    if renders:
-                        first_render = renders[0]
-
-                        # Only use preview URL if user didn't provide one
-                        if first_render.get("preview_url") and not data.get("url"):
-                            data["url"] = first_render["preview_url"]
-                            logger.info(f"[sync_creatives] Got preview URL from creative agent: {data['url']}")
-                        elif data.get("url"):
-                            logger.info(
-                                "[sync_creatives] Preserving user-provided URL from assets, "
-                                "not overwriting with preview URL"
-                            )
-
-                        # Only use preview dimensions if user didn't provide them
-                        dimensions = first_render.get("dimensions", {})
-                        if dimensions.get("width") and not data.get("width"):
-                            data["width"] = dimensions["width"]
-                        if dimensions.get("height") and not data.get("height"):
-                            data["height"] = dimensions["height"]
-                        if dimensions.get("duration") and not data.get("duration"):
-                            data["duration"] = dimensions["duration"]
+                    _apply_creative_preview(data, preview_result, creative_format.id)
 
                     logger.info(
                         f"[sync_creatives] Preview data populated: "

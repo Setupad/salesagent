@@ -88,6 +88,7 @@ from src.core.helpers import log_tool_activity
 from src.core.helpers.adapter_helpers import get_adapter
 from src.core.helpers.creative_helpers import (
     extract_click_url,
+    extract_creative_snippet,
     extract_impression_tracker_url,
     extract_media_url_and_dimensions,
     process_and_upload_package_creatives,
@@ -437,8 +438,13 @@ def _validate_creatives_before_adapter_call(
         # Only validate reference creatives (formats we can directly use)
         # Extract URL and dimensions using shared helper
         url, width, height = extract_media_url_and_dimensions(creative_data, format_spec, creative.format_parameters)
+        snippet, snippet_type = extract_creative_snippet(creative_data, creative.format)
 
-        if not url:
+        if snippet_type in ("html", "javascript") and not snippet:
+            validation_errors.append(
+                f"Reference creative {creative.creative_id} missing required {snippet_type} content"
+            )
+        elif not snippet and not url:
             validation_errors.append(
                 f"Reference creative {creative.creative_id} (format={creative.format}) "
                 f"missing required URL field in assets"
@@ -669,8 +675,8 @@ def _build_adapter_asset_from_creative(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Build the asset dict for adapter.creatives_manager.add_creative_assets.
 
-    Returns (asset, None) on success, (None, error_message) when url/width/height
-    cannot be extracted. Shared by execute_approved_media_buy and push_creative_to_existing_buy.
+    Returns (asset, None) on success, or an error when content or dimensions are missing.
+    Shared by approval, automatic creation, and retroactive creative upload.
     """
     creative_data = creative.data or {}
     format_spec = None
@@ -724,12 +730,18 @@ def _build_adapter_asset_from_creative(
             logger.warning(log_safe(f"[ASSET] Could not load format spec for {creative.creative_id}: {e}"))
 
     url, width, height = extract_media_url_and_dimensions(creative_data, format_spec, creative.format_parameters)
+    snippet, snippet_type = extract_creative_snippet(creative_data, creative.format)
     click_url = extract_click_url(creative_data, format_spec)
     impression_tracker_url = extract_impression_tracker_url(creative_data, format_spec)
 
-    if not url or not width or not height:
+    if snippet_type in ("html", "javascript"):
+        if not snippet:
+            return None, f"Creative {creative.creative_id} missing required {snippet_type} content"
+        url = None
+
+    if not (url or snippet) or not width or not height:
         return None, (
-            f"Creative {creative.creative_id} missing url/width/height "
+            f"Creative {creative.creative_id} missing content or dimensions "
             f"(width={width}, height={height}, url={'set' if url else 'missing'}, format={creative.format})"
         )
 
@@ -740,9 +752,13 @@ def _build_adapter_asset_from_creative(
         "height": height,
         "url": url,
         "click_url": click_url,
+        "format": creative.format,
         "asset_type": creative_data.get("asset_type", "image"),
         "name": creative.name or f"Creative {creative.creative_id}",
     }
+    if snippet:
+        asset["snippet"] = snippet
+        asset["snippet_type"] = snippet_type
     if impression_tracker_url:
         asset["delivery_settings"] = {"tracking_urls": {"impression": [impression_tracker_url]}}
 
@@ -1294,7 +1310,7 @@ def execute_approved_media_buy(
                     error_msg = (
                         f"Cannot approve media buy: {len(all_validation_errors)} creatives have validation errors:\n"
                         + "\n".join(f"  • {err}" for err in all_validation_errors)
-                        + "\n\nAll creatives must have dimensions (width/height) and a content URL."
+                        + "\n\nAll creatives must have dimensions (width/height) and content or a media URL."
                     )
                     logger.error(f"[APPROVAL] {error_msg}")
                     return _mark_approval_failed(tenant_id, media_buy_id, error_msg, uow=uow2)
