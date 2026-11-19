@@ -85,16 +85,6 @@ def _package_overlay_targeting(package: PackageForecastInput, manager: Any) -> d
         raise ValueError(
             "Exact package overlays support countries, GAM key/value targeting, dayparts and frequency caps."
         )
-    if overlay.custom:
-        gam = overlay.custom.get("gam")
-        if (
-            set(overlay.custom) != {"gam"}
-            or not isinstance(gam, dict)
-            or len(gam) != 1
-            or set(gam) - {"key_values", "key_value_pairs"}
-            or not all(isinstance(pairs, dict) for pairs in gam.values())
-        ):
-            raise ValueError("Exact package custom overlays require GAM key/value targeting.")
     if not supplied & {"geo_countries", "geo_countries_exclude", "custom"}:
         dayparts = build_daypart_targeting(overlay.daypart_targets)
         return {"dayPartTargeting": dayparts} if dayparts else {}

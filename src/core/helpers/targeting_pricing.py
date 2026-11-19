@@ -101,7 +101,7 @@ def quote_targeting_rate(
     *,
     discount_percentage: Decimal = Decimal("0"),
 ) -> TargetingPriceQuote:
-    from src.services.targeting_capabilities import FIELD_TO_DIMENSION, _extract_gam_key_value_pairs
+    from src.services.targeting_capabilities import FIELD_TO_DIMENSION, extract_gam_key_value_pairs
 
     has_geo = overlay is not None and any(
         bool(getattr(overlay, field, None))
@@ -116,6 +116,6 @@ def quote_targeting_rate(
         base_rate,
         rules=rules,
         has_geo_or_frequency_cap=has_geo or has_cap,
-        custom_key_values=_extract_gam_key_value_pairs(overlay),
+        custom_key_values=extract_gam_key_value_pairs(overlay),
         discount_percentage=discount_percentage,
     )

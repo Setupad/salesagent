@@ -21,6 +21,7 @@ from src.core.exceptions import (
     AdCPSalesAgentError,
     AdCPValidationError,
 )
+from src.services.targeting_capabilities import extract_gam_key_value_pairs
 
 logger = logging.getLogger(__name__)
 
@@ -319,13 +320,6 @@ class GAMTargetingManager:
             raise AdCPConfigurationError()
 
         return self.custom_targeting_key_ids[key_name]
-
-    def _add_platform_custom_targeting(self, custom_targeting: dict[str, Any], gam_custom: dict[str, Any]) -> None:
-        """Add buyer-supplied GAM custom targeting, resolving key names to GAM IDs."""
-        for field_name in ("key_values", "key_value_pairs"):
-            for key_name, value in gam_custom.get(field_name, {}).items():
-                key_id = key_name if str(key_name).isdigit() else self.resolve_custom_targeting_key_id(key_name)
-                custom_targeting[key_id] = value
 
     def _get_or_create_custom_targeting_value(self, key_id: str, value_name: str) -> int:
         """Get or create a custom targeting value in GAM.
@@ -896,9 +890,9 @@ class GAMTargetingManager:
         # Custom key-value targeting
         custom_targeting: dict[str, Any] = {}
 
-        # Platform-specific custom targeting
-        if targeting_overlay.custom and "gam" in targeting_overlay.custom:
-            self._add_platform_custom_targeting(custom_targeting, targeting_overlay.custom["gam"])
+        for key_name, values in extract_gam_key_value_pairs(targeting_overlay).items():
+            key_id = key_name if key_name.isdigit() else self.resolve_custom_targeting_key_id(key_name)
+            custom_targeting[key_id] = sorted(values)
 
         # AXE segment targeting (AdCP pre-3.0 axe_include_segment/axe_exclude_segment;
         # deprecated in 3.0.x in favor of TMP provider fields)

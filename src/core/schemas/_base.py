@@ -1862,7 +1862,15 @@ class Targeting(TargetingOverlay):
     connection_type_none_of: list[int] | None = None
 
     # Platform-specific custom targeting
-    custom: dict[str, Any] | None = None  # Platform-specific targeting options
+    custom: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Platform-specific targeting. For buyer-selectable GAM keys from "
+            "product ext.prebid.selectable_key_value_pairs, send stored values as "
+            '{"CxSegments": ["segment_id"]} or '
+            '{"gam": {"key_value_pairs": {"CxSegments": ["segment_id"]}}}.'
+        ),
+    )
 
     # No seller-managed key/value targeting field. The pinned core/targeting.json declares no
     # such field and no managed-only concept; the one that lived here had no writer under

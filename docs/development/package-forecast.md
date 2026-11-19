@@ -35,11 +35,21 @@ supported, including Cxense segments declared by the product. Other overlays, un
 targeting defaults, unsupported adapters, auction prices, and free-text asks
 return `unable` with notes. They never substitute a cached forecast.
 
-Custom targeting uses `targeting_overlay.custom.gam.key_value_pairs` (or its
-`key_values` alias, one at a time). Keys and values must match the product's
+Custom targeting accepts keys directly under `targeting_overlay.custom` or under
+`targeting_overlay.custom.gam.key_value_pairs` (with `key_values` as an alias).
+Keys and values must match the product's
 `ext.prebid.selectable_key_value_pairs`; send the stored value, not its display
-label. The forecast looks up existing GAM value IDs without creating values.
+label. Create, update, pricing, and forecast paths read both forms through the
+same parser. If a request repeats a key across forms, the parser combines its
+values and validates every value against the product's allowed choices.
+The forecast looks up existing GAM value IDs without creating values.
 A missing value returns `unable` rather than an untargeted forecast.
+
+This custom key/value contract is a seller extension, ungraded by the AdCP 3.1.1
+conformance storyboards. The pinned
+[targeting schema](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/dist/schemas/3.1.1/core/targeting.json)
+and [targeting specification](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/docs/media-buy/advanced-topics/targeting.mdx)
+do not define these custom key/value forms.
 
 For example, if the product declares `CxSegments` with the stored value
 `female`, a combined overlay is:
@@ -47,7 +57,7 @@ For example, if the product declares `CxSegments` with the stored value
 ```json
 {
   "geo_countries": ["LV"],
-  "custom": {"gam": {"key_value_pairs": {"CxSegments": ["female"]}}}
+  "custom": {"CxSegments": ["female"]}
 }
 ```
 

@@ -296,24 +296,34 @@ def _as_value_set(values: Any) -> set[str]:
     return {str(values)}
 
 
-def _extract_gam_key_value_pairs(targeting_overlay: Targeting | None) -> dict[str, set[str]]:
+def extract_gam_key_value_pairs(targeting_overlay: Targeting | None) -> dict[str, set[str]]:
+    """Read direct and GAM-namespaced key/value selections without dropping either."""
     if targeting_overlay is None or not targeting_overlay.custom:
         return {}
-    gam_custom = targeting_overlay.custom.get("gam")
-    if not isinstance(gam_custom, dict):
-        return {}
+    custom = targeting_overlay.custom
+    pair_maps = [{key: value for key, value in custom.items() if key != "gam"}]
+    if "gam" in custom:
+        gam_custom = custom["gam"]
+        if not isinstance(gam_custom, dict) or set(gam_custom) - {"key_value_pairs", "key_values"}:
+            raise AdCPValidationError(field="targeting_overlay.custom.gam")
+        for alias in ("key_value_pairs", "key_values"):
+            if alias in gam_custom:
+                raw_pairs = gam_custom[alias]
+                if not isinstance(raw_pairs, dict):
+                    raise AdCPValidationError(field=f"targeting_overlay.custom.gam.{alias}")
+                pair_maps.append(raw_pairs)
     pairs: dict[str, set[str]] = {}
-    for alias in ("key_value_pairs", "key_values"):
-        raw_pairs = gam_custom.get(alias)
-        if isinstance(raw_pairs, dict):
-            for key, values in raw_pairs.items():
-                pairs.setdefault(str(key), set()).update(_as_value_set(values))
+    for pair_map in pair_maps:
+        for key, values in pair_map.items():
+            if not isinstance(values, (str, int, list)) or not (normalized := _as_value_set(values)):
+                raise AdCPValidationError(field=f"targeting_overlay.custom.{key}")
+            pairs.setdefault(str(key), set()).update(normalized)
     return pairs
 
 
 def validate_selectable_custom_targeting(product: "Product | None", targeting_overlay: Targeting | None) -> list[str]:
     """Validate buyer-selected custom key/value targeting against a product allowlist."""
-    requested_pairs = _extract_gam_key_value_pairs(targeting_overlay)
+    requested_pairs = extract_gam_key_value_pairs(targeting_overlay)
     if not requested_pairs:
         return []
 
