@@ -155,9 +155,9 @@ async def lifespan_context(app):
 
 mcp = FastMCP(
     name="AdCPSalesAgent",
-    # Sessions enabled for HTTP context (tenant detection via headers)
-    # Note: stateless_http is now configured at runtime via run() or global settings
     lifespan=lifespan_context,
+    # Keep shared definitions instead of expanding them at every reference on tools/list.
+    dereference_schemas=False,
 )
 
 # (Deleted) MCPAuthMiddleware resolved an identity before every tool call and stashed it on

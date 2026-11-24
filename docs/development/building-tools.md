@@ -597,7 +597,15 @@ reached the SDK's nested models first and refused or coerced the payload before 
 this tree ran — so the strip was a no-op on MCP, dev rejection came from pydantic, and
 production tolerance came from a retry in a compat middleware: two programs for one policy.
 `parameters` is the DTO's own `model_json_schema()`, so the advertised shape is the model
-rather than a signature reconstructed from it. `run` reads the request headers with
+rather than a signature reconstructed from it. The server sets `dereference_schemas=False`
+to preserve shared `$defs` and `$ref` in `tools/list`. FastMCP's default expands shared
+definitions at every reference, which increases schema size and listing costs.
+[MCP 2025-11-25 JSON Schema usage](https://modelcontextprotocol.io/specification/2025-11-25/basic#json-schema-usage)
+requires clients and servers to support JSON Schema 2020-12, including local references.
+Clients that cannot resolve `$ref` need a compatibility update. AdCP 3.1.1 storyboards
+do not grade this schema representation.
+
+`run` reads the request headers with
 `get_http_headers` and calls `serve`; outside an HTTP request that returns `{}`, a request
 presenting nothing, which the resolver answers `AUTH_MISSING` on a protected tool.
 

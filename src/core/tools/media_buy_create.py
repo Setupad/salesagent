@@ -734,10 +734,10 @@ def _build_adapter_asset_from_creative(
     click_url = extract_click_url(creative_data, format_spec)
     impression_tracker_url = extract_impression_tracker_url(creative_data, format_spec)
 
-    if snippet_type in ("html", "javascript"):
-        if not snippet:
-            return None, f"Creative {creative.creative_id} missing required {snippet_type} content"
-        url = None
+    uses_snippet = snippet_type in ("html", "javascript")
+    if uses_snippet and not snippet:
+        return None, f"Creative {creative.creative_id} missing required {snippet_type} content"
+    url = None if uses_snippet else url
 
     if not (url or snippet) or not width or not height:
         return None, (
