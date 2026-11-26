@@ -146,12 +146,30 @@ def record_boundary_error(
     if not tenant_id:
         return
 
+    # Look up the principal name from the database if we have a principal_id
+    principal_name = "anonymous"
+    if principal_id and tenant_id:
+        try:
+            from src.core.database.repositories.uow import PrincipalUoW
+
+            with PrincipalUoW(tenant_id) as uow:
+                principal = uow.principals.get(principal_id)
+                if principal:
+                    principal_name = principal.name
+                else:
+                    principal_name = principal_id
+        except Exception:
+            # If we can't look up the name, fall back to the ID
+            principal_name = principal_id or "anonymous"
+    elif principal_id:
+        principal_name = principal_id
+
     try:
         from src.services.activity_feed import activity_feed
 
         activity_feed.log_error(
             tenant_id=tenant_id,
-            principal_name=principal_id or "anonymous",
+            principal_name=principal_name,
             error_message=f"{operation}: {error_message}",
             error_code=error_code,
         )
@@ -164,7 +182,7 @@ def record_boundary_error(
         audit_logger = get_audit_logger(transport_upper, tenant_id)
         audit_logger.log_operation(
             operation=operation,
-            principal_name=principal_id or "anonymous",
+            principal_name=principal_name,
             principal_id=principal_id or "anonymous",
             adapter_id=f"{transport}_boundary",
             success=False,
