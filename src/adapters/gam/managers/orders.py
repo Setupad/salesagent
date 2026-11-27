@@ -589,6 +589,11 @@ class GAMOrdersManager:
                         log(f"[red]Error: format lookup failed for '{format_display}'[/red]")
                         raise
 
+                    if template_placeholder := (format_obj.platform_config or {}).get("gam", {}).get("placeholder"):
+                        if template_placeholder not in creative_placeholders:
+                            creative_placeholders.append(template_placeholder)
+                        continue
+
                     # Check if format type is supported by product
                     # adcp 3.12: Format.type removed. Infer from format_id string.
                     fid_str = (

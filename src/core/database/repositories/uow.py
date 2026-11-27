@@ -285,13 +285,16 @@ class TenantConfigUoW(BaseUoW):
     """
 
     tenant_config: TenantConfigRepository | None
+    products: ProductRepository | None
 
     def _init_repos(self) -> None:
         assert self._session is not None
         self.tenant_config = TenantConfigRepository(self._session, self._tenant_id)
+        self.products = ProductRepository(self._session, self._tenant_id)
 
     def _clear_repos(self) -> None:
         self.tenant_config = None
+        self.products = None
 
 
 class PrincipalUoW(BaseUoW):
@@ -358,6 +361,7 @@ class CreativeUoW(BaseUoW):
     """
 
     creatives: CreativeRepository | None
+    products: ProductRepository | None
     assignments: CreativeAssignmentRepository | None
     # Assigning a creative can move its media buy out of draft, and a media-buy
     # status change carries the revision bump and the confirmed_at stamp — both
@@ -373,6 +377,7 @@ class CreativeUoW(BaseUoW):
     def _init_repos(self) -> None:
         assert self._session is not None
         self.creatives = CreativeRepository(self._session, self._tenant_id)
+        self.products = ProductRepository(self._session, self._tenant_id)
         self.assignments = CreativeAssignmentRepository(self._session, self._tenant_id)
         self.media_buys = MediaBuyRepository(self._session, self._tenant_id)
         self.accounts = AccountRepository(self._session, self._tenant_id)
@@ -385,6 +390,7 @@ class CreativeUoW(BaseUoW):
 
     def _clear_repos(self) -> None:
         self.creatives = None
+        self.products = None
         self.assignments = None
         self.media_buys = None
         self.workflows = None

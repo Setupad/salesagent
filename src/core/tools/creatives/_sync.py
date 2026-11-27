@@ -148,6 +148,10 @@ def sync_creatives(
 
     registry = get_creative_agent_registry()
     all_formats = run_async_in_sync_context(registry.list_all_formats(tenant_id=tenant.tenant_id))
+    from src.adapters.gam.template_format_ids import FORMAT_PREFIX
+    from src.services.gam_creative_templates import template_formats_from_products
+
+    template_formats = None
 
     # ONE write path for both branches: dry_run rolls this transaction back on clean
     # exit instead of committing it (BaseUoW), so preview and live run identical
@@ -199,7 +203,12 @@ def sync_creatives(
 
                 # Validate the creative against schema and business rules
                 try:
-                    validated_creative = _validate_creative_input(creative, registry, principal_id, creative_index)
+                    if creative.format_id.id.startswith(FORMAT_PREFIX) and template_formats is None:
+                        assert uow.products is not None
+                        template_formats = template_formats_from_products(uow.products)
+                    validated_creative = _validate_creative_input(
+                        creative, registry, principal_id, creative_index, template_formats=template_formats
+                    )
                     format_value = validated_creative.format
 
                 except (ValidationError, ValueError) as validation_error:

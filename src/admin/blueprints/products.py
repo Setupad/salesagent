@@ -4,12 +4,14 @@ import asyncio
 import json
 import logging
 import uuid
+from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 from adcp.exceptions import ADCPConnectionError, ADCPError, ADCPTimeoutError
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from googleads.errors import GoogleAdsError
 from pydantic import BaseModel
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import joinedload
@@ -28,17 +30,50 @@ from src.core.database.models import (
     Tenant,
 )
 from src.core.database.product_pricing import get_product_pricing_options
+from src.core.database.repositories.adapter_config import AdapterConfigRepository, read_adapter_config
 from src.core.database.repositories.media_buy import MediaBuyRepository
 from src.core.database.repositories.principal import PrincipalRepository
 from src.core.database.repositories.uow import ProductUoW
+from src.core.exceptions import AdCPConfigurationError
 from src.core.schemas import Format
 from src.services.background_sync_service import start_product_forecast_refresh_background
+from src.services.gam_creative_templates import GAMTemplateConfigurationError, apply_template_selection, load_catalog
 from src.services.gam_product_config_service import GAMProductConfigService
 
 logger = logging.getLogger(__name__)
 
 # Create Blueprint
 products_bp = Blueprint("products", __name__)
+
+
+@products_bp.route("/gam-creative-templates")
+@require_tenant_access(api_mode=True)
+def gam_creative_templates(tenant_id):
+    try:
+        _, templates = load_catalog(read_adapter_config(tenant_id))
+    except GAMTemplateConfigurationError as exc:
+        return jsonify(error=str(exc)), 409
+    except (AdCPConfigurationError, GoogleAdsError):
+        logger.exception("Could not load GAM creative templates for tenant %s", tenant_id)
+        return jsonify(error="Could not load creative templates from GAM."), 502
+    return jsonify(templates=[asdict(template) for template in templates])
+
+
+def _apply_gam_template_picker(
+    config: dict[str, Any], tenant_id: str, adapter_configs: AdapterConfigRepository
+) -> bool:
+    if "gam_template_selection_loaded" not in request.form:
+        return True
+    try:
+        apply_template_selection(config, adapter_configs, request.form.getlist("gam_template_ids"))
+    except GAMTemplateConfigurationError as exc:
+        flash(str(exc), "error")
+        return False
+    except (AdCPConfigurationError, GoogleAdsError):
+        logger.exception("Could not verify GAM creative templates for tenant %s", tenant_id)
+        flash("Could not verify creative templates in GAM. Try again.", "error")
+        return False
+    return True
 
 
 def _apply_selectable_key_value_pairs(targeting_template: dict[str, Any], form_data: dict[str, Any]) -> None:
@@ -1025,6 +1060,10 @@ def add_product(tenant_id):
                     if form_data.get("priority"):
                         base_config["priority"] = int(form_data["priority"])
 
+                    if not _apply_gam_template_picker(
+                        base_config, tenant_id, AdapterConfigRepository(db_session, tenant_id)
+                    ):
+                        return _render_add_product_form(tenant_id, tenant, adapter_type, currencies, form_data)
                     implementation_config = base_config
                 else:
                     # For other adapters, use simple config
@@ -1804,6 +1843,11 @@ def edit_product(tenant_id, product_id):
                     # Store targeting_template in product
                     product.targeting_template = targeting_template
 
+                    if not _apply_gam_template_picker(
+                        base_config, tenant_id, AdapterConfigRepository(db_session, tenant_id)
+                    ):
+                        db_session.rollback()
+                        return redirect(url_for("products.edit_product", tenant_id=tenant_id, product_id=product_id))
                     product.implementation_config = base_config
                     from sqlalchemy.orm import attributes
 

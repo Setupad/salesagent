@@ -6,6 +6,7 @@ How to configure Google Ad Manager (GAM) trafficking settings for products in th
 
 - [Overview](#overview)
 - [Quick start](#quick-start)
+- [Select custom creative templates](#select-custom-creative-templates)
 - [Day and hour targeting](#day-and-hour-targeting)
 - [Configuration workflow](#configuration-workflow)
 - [Line item type selection](#line-item-type-selection)
@@ -45,6 +46,39 @@ For where adapters sit in the overall system, see [Architecture](../../developme
 4. Adjust priority and other settings if needed.
 5. Save the configuration.
 6. Create a media buy. The adapter creates the GAM line items from the stored configuration. If a product still has no configuration at media buy time, the system generates defaults then.
+
+## Select custom creative templates
+
+The product form lists active, user-defined creative templates from your
+tenant's Google Ad Manager network.
+
+1. In the product form, open **GAM Custom Creative Templates**.
+2. Select a template by name.
+3. Click **Add template** to see its variable types and required fields.
+4. For a display template, select one or more **Display** sizes on the product
+   or its inventory profile.
+5. Save the product.
+
+The seller publishes one AdCP format per template and display size in
+`get_products` and `list_creative_formats`. Interstitial templates use `1×1`.
+Native eligibility alone does not change a template's display sizes.
+
+Use the format's `format_id` in `sync_creatives`. In `assets`, use the exact
+`asset_id` from each format entry as the key. Submit text, list choices, and
+integer values as `text` assets. For integers, put the decimal string in
+`content`. Submit links and downloadable files as `url` assets. Supply the
+`destination_url` asset if the format declares it. The adapter downloads file
+assets and sends the bytes to GAM when it traffics the creative.
+
+Reference the creative on a package for a product that offers its format.
+The GAM adapter creates and attaches the creative; you do not need a separate
+Creative Agent.
+
+This flow uses structured references and asset keys from [AdCP 3.1.1 creative
+formats](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/docs/creative/formats.mdx)
+and [AdCP 3.1.1 creative sync](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/docs/creative/task-reference/sync_creatives.mdx).
+The [Creative reception storyboard](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/dist/compliance/3.1.1/domains/media-buy/scenarios/creative_reception.yaml)
+covers discovery and sync. It does not grade GAM template variables or trafficking.
 
 ## Day and hour targeting
 

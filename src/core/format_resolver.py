@@ -326,13 +326,36 @@ def get_format(
     Raises:
         AdCPFormatNotFoundError: If format_id not found in any source
     """
+    from src.adapters.gam.template_format_ids import FORMAT_PREFIX
+
+    if format_id.startswith(FORMAT_PREFIX) and tenant_id:
+        from src.services.gam_creative_templates import list_product_template_formats
+
+        for template_format in list_product_template_formats(tenant_id, product_id):
+            if template_format.format_id.id == format_id and (
+                not agent_url
+                or format_identity(template_format.format_id)
+                == format_identity({"agent_url": agent_url, "id": format_id})
+            ):
+                return template_format
+        raise AdCPFormatNotFoundError(details=EntityRefDetails(format_id=format_id))
+
     # Check product override first
     if product_id and tenant_id:
         override = _get_product_format_override(tenant_id, product_id, format_id, agent_url=agent_url)
         if override:
             return override
 
-    # Get from creative agent registry
+    return get_agent_format(format_id, agent_url, tenant_id, provenance=provenance)
+
+
+def get_agent_format(
+    format_id: str,
+    agent_url: str | None,
+    tenant_id: str | None,
+    *,
+    provenance: UrlProvenance | None = None,
+) -> Format:
     from src.core.creative_agent_registry import get_creative_agent_registry
 
     registry = get_creative_agent_registry()

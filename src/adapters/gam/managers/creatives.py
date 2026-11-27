@@ -11,8 +11,14 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
+from src.adapters.gam.custom_template_payload import TemplateAssetError, build_template_creative
 from src.core.errors.details import CreativeRejectionDetails
-from src.core.exceptions import AdCPCreativeRejectedError, AdCPInternalError, AdCPSalesAgentError
+from src.core.exceptions import (
+    AdCPConfigurationError,
+    AdCPCreativeRejectedError,
+    AdCPInternalError,
+    AdCPSalesAgentError,
+)
 from src.core.schemas import AssetStatus
 
 from ..utils.validation import GAMValidator
@@ -154,7 +160,8 @@ class GAMCreativesManager:
 
         # AdCP 2.5: Check if any creatives have non-default weights
         # If so, update affected line items to use MANUAL rotation
-        self._update_line_items_for_weighted_creatives(assets, line_item_map, line_item_service)
+        legacy_assets = [asset for asset in assets if "gam_custom_template" not in asset]
+        self._update_line_items_for_weighted_creatives(legacy_assets, line_item_map, line_item_service)
 
         for asset in assets:
             logger.info(
@@ -187,7 +194,9 @@ class GAMCreativesManager:
 
             # Determine creative type using AdCP v1.3+ logic
             # Use adapter's method if available for test compatibility, otherwise use our own
-            if self.adapter and hasattr(self.adapter, "_get_creative_type"):
+            if "gam_custom_template" in asset:
+                creative_type = "gam_custom_template"
+            elif self.adapter and hasattr(self.adapter, "_get_creative_type"):
                 creative_type = self.adapter._get_creative_type(asset)
             else:
                 creative_type = self._get_creative_type(asset)
@@ -214,6 +223,10 @@ class GAMCreativesManager:
                     created_asset_statuses.append(AssetStatus(creative_id=asset["creative_id"], status="failed"))
                     continue
 
+                if creative_type == "gam_custom_template":
+                    # Check the template's network and assets before changing line items.
+                    self._update_line_items_for_weighted_creatives([asset], line_item_map, line_item_service)
+
                 # Create the creative in GAM
                 # DEBUG: Log the exact creative being sent to GAM
                 logger.info(f"[DEBUG] Creating creative with fields: {list(creative.keys())}")
@@ -238,6 +251,11 @@ class GAMCreativesManager:
 
                 created_asset_statuses.append(_approved(asset["creative_id"]))
 
+            except TemplateAssetError as e:
+                message = f"{e} (asset: {e.asset_id})" if e.asset_id else str(e)
+                created_asset_statuses.append(
+                    AssetStatus(creative_id=asset["creative_id"], status="failed", message=message)
+                )
             except AdCPSalesAgentError as e:
                 # Typed rejection (e.g. CREATIVE_REJECTED): this surface reports
                 # per-asset partial success, so the buyer-correctable reason
@@ -492,6 +510,9 @@ class GAMCreativesManager:
         Returns:
             List of validation error messages (empty if valid)
         """
+        if "gam_custom_template" in asset:
+            # The template builder validates named assets instead of legacy media fields.
+            return []
         return self.validator.validate_creative_asset(asset)
 
     def _validate_creative_size_against_placeholders(
@@ -617,7 +638,19 @@ class GAMCreativesManager:
         Returns:
             GAM creative dictionary or None if unsupported
         """
-        if creative_type == "third_party_tag":
+        if creative_type == "gam_custom_template":
+            template = asset["gam_custom_template"]
+            network_code = template["network_code"]
+            if not network_code or str(network_code) != str(self.client_manager.network_code):
+                raise AdCPConfigurationError(field="gam_network_code")
+            try:
+                live_network = self.client_manager.get_service("NetworkService").getCurrentNetwork()
+            except Exception as exc:
+                raise RuntimeError("Could not verify the live GAM network for the selected template.") from exc
+            if str(getattr(live_network, "networkCode", "")) != str(network_code):
+                raise AdCPConfigurationError(field="gam_network_code")
+            return build_template_creative(asset, self.advertiser_id)
+        elif creative_type == "third_party_tag":
             return self._create_third_party_creative(asset)
         elif creative_type == "native":
             return self._create_native_creative(asset)

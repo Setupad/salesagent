@@ -369,6 +369,22 @@ Target users based on local weather conditions for maximum relevance.</div>
             <input type="hidden" id="formats-data" name="formats" value="[]">
         </div><!-- end creative-formats-section -->
 
+        <fieldset id="gam-template-picker"
+                  data-catalog-url="{{ url_for('products.gam_creative_templates', tenant_id=tenant_id) }}"
+                  data-saved='{{ (product.implementation_config.get("gam_custom_creative_templates", []) if product else []) | tojson }}'>
+            <legend>GAM Custom Creative Templates</legend>
+            <p>Select templates from your Google Ad Manager network. This section saves the selection
+                to publish buyer formats. Choose Display sizes for display templates. Interstitial templates use 1×1.</p>
+            <label for="gam-template-choices">Available templates</label>
+            <select id="gam-template-choices" disabled></select>
+            <button type="button" class="btn btn-secondary" id="gam-template-add" disabled>Add template</button>
+            <input id="gam-template-loaded" type="hidden" name="gam_template_selection_loaded" value="1" disabled>
+            <button type="button" class="btn btn-secondary" id="gam-template-refresh">Load from GAM</button>
+            <p id="gam-template-status" role="status"></p>
+            <ul id="gam-template-details"></ul>
+        </fieldset>
+        <script src="{{ request.script_root }}/static/js/gam-template-picker.js" defer></script>
+
         <!-- Load Format Template Picker JS -->
         <script src="{{ request.script_root }}/static/js/format-template-picker.js?v=20261030-selection"></script>
 

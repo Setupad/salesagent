@@ -491,7 +491,7 @@ class Product(Base, JSONValidatorMixin):
 
     # Effective properties - auto-resolve from inventory profile if set
     @property
-    def effective_format_ids(self) -> list[dict[str, str]]:
+    def effective_format_ids(self) -> list[dict[str, Any]]:
         """Get format_ids from inventory profile (if set) or product itself.
 
         Returns format_ids as list of FormatId dicts: [{"agent_url": str, "id": str}, ...]
@@ -500,9 +500,20 @@ class Product(Base, JSONValidatorMixin):
 
         Database validation ensures all format_ids match AdCP FormatId spec.
         """
-        if self.inventory_profile_id and self.inventory_profile:
-            return self.inventory_profile.format_ids
-        return self.format_ids
+        base = (
+            self.inventory_profile.format_ids
+            if self.inventory_profile_id and self.inventory_profile
+            else self.format_ids
+        )
+        from src.adapters.gam.template_format_ids import CONFIG_KEY, product_template_refs
+
+        templates = (self.implementation_config or {}).get(CONFIG_KEY)
+        if templates and self.tenant:
+            adapter = self.tenant.adapter_config
+            if adapter and adapter.adapter_type == "google_ad_manager":
+                current = [item for item in templates if item["network_code"] == adapter.gam_network_code]
+                return [*(base or []), *product_template_refs(self.tenant.agent_url, current, base or [])]
+        return base
 
     @property
     def effective_properties(self) -> list[dict] | None:

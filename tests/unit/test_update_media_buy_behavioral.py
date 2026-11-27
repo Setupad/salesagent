@@ -1067,7 +1067,7 @@ class TestUC003UpdateCreativeIds:
 
             # Product with no format restriction (to isolate the status check).
             mock_product = MagicMock()
-            mock_product.format_ids = []
+            mock_product.effective_format_ids = []
             mock_product.name = "Test Product"
             env.mock["uow"].return_value.products.get_by_id.return_value = mock_product
 
@@ -1092,7 +1092,7 @@ class TestUC003UpdateCreativeIds:
             self._setup_creative_mocks(env, ["C1"], statuses=["rejected"])
 
             mock_product = MagicMock()
-            mock_product.format_ids = []
+            mock_product.effective_format_ids = []
             mock_product.name = "Test Product"
             env.mock["uow"].return_value.products.get_by_id.return_value = mock_product
 
@@ -1131,7 +1131,7 @@ class TestUC003UpdateCreativeIds:
 
             # Product with only "display" format
             mock_product = MagicMock()
-            mock_product.format_ids = [{"agent_url": "http://test.com", "id": "display"}]
+            mock_product.effective_format_ids = [{"agent_url": "http://test.com", "id": "display"}]
             mock_product.name = "Display Product"
             uow.products.get_by_id.return_value = mock_product
 
@@ -1180,7 +1180,7 @@ class TestUC003UpdateCreativeIds:
             uow.media_buys.get_package.return_value = mock_pkg
 
             mock_product = MagicMock()
-            mock_product.format_ids = []  # no restriction
+            mock_product.effective_format_ids = []  # no restriction
             mock_product.name = "Test Product"
             uow.products.get_by_id.return_value = mock_product
 
@@ -2253,7 +2253,7 @@ class TestUC003ExtJ:
             uow.media_buys.get_package.return_value = mock_pkg
 
             mock_product = MagicMock()
-            mock_product.format_ids = []
+            mock_product.effective_format_ids = []
             mock_product.name = "Test Product"
             uow.products.get_by_id.return_value = mock_product
 
@@ -2302,7 +2302,7 @@ class TestUC003ExtJ:
             uow.media_buys.get_package.return_value = mock_pkg
 
             mock_product = MagicMock()
-            mock_product.format_ids = []
+            mock_product.effective_format_ids = []
             mock_product.name = "Test Product"
             uow.products.get_by_id.return_value = mock_product
 

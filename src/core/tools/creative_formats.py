@@ -221,7 +221,7 @@ def _list_creative_formats_impl(
     # Use list_all_formats_with_errors() to get per-agent error reporting (FD-ERR-01, FD-ERR-02)
     fetch_result: FormatFetchResult = _fetch_creative_formats_with_timeout(registry, tenant.tenant_id)
 
-    formats = fetch_result.formats
+    formats = list(fetch_result.formats)
     agent_errors = _route_agent_failures(fetch_result, req)
 
     # Get formats from adapter if it provides them (e.g., Broadstreet acting as both sales and creative agent)
@@ -234,7 +234,12 @@ def _list_creative_formats_impl(
             config_row = uow.tenant_config.get_adapter_config()
             adapter_type = config_row.adapter_type if config_row else None
 
-            if adapter_type == "broadstreet":
+            if adapter_type == "google_ad_manager":
+                from src.services.gam_creative_templates import template_formats_from_products
+
+                assert uow.products is not None
+                formats.extend(template_formats_from_products(uow.products))
+            elif adapter_type == "broadstreet":
                 # Import Broadstreet templates and convert to formats
                 from src.adapters.broadstreet.config_schema import BROADSTREET_TEMPLATES
                 from src.core.schemas import Format, FormatId, url

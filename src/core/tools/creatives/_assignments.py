@@ -272,12 +272,12 @@ def _process_assignments(
                         # Get product formats
                         product = assignment_repo.get_product_by_id(product_id)
 
-                        if product and product.format_ids:
+                        if product and (product_formats := product.effective_format_ids):
                             # Identity is (canonical agent_url, id) per the pinned
                             # core/format-id.json, asked of format_resolver so this path and
                             # the media_buy_update assignment path cannot disagree about
                             # whether a creative's format is one the product declares.
-                            supported_formats = product_format_identities(product.format_ids)
+                            supported_formats = product_format_identities(product_formats)
                             creative_identity = format_identity_or_none(
                                 {"agent_url": db_creative_result.agent_url, "id": db_creative_result.format}
                             )

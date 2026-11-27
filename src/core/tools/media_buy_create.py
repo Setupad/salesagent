@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from src.core.database.repositories.media_buy import MediaBuyRepository
+    from src.core.database.repositories.product import ProductRepository
     from src.core.database.repositories.uow import MediaBuyUoW as _MediaBuyUoWType
 
 from adcp.server.helpers import valid_actions_for_status
@@ -348,7 +349,9 @@ def _validate_creatives_before_adapter_call(
     if session is None:
         raise ValueError("session is required for _validate_creatives_before_adapter_call")
 
-    from src.core.format_resolver import is_dialled_agent_url
+    from src.adapters.gam.template_format_ids import FORMAT_PREFIX
+    from src.core.format_resolver import find_format, is_dialled_agent_url
+    from src.services.gam_creative_templates import product_template_formats
 
     # Collect all creative IDs from all packages
     all_creative_ids = set()
@@ -395,6 +398,9 @@ def _validate_creatives_before_adapter_call(
         # BR-RULE-026: Reject creatives in terminal error states
         if hasattr(creative, "status") and creative.status in ("error", "rejected"):
             bad_state.append(creative)
+            continue
+
+        if creative.format and creative.format.startswith(FORMAT_PREFIX):
             continue
 
         # Get format specification from creative agent (uses in-memory cache with 30min TTL).
@@ -469,11 +475,7 @@ def _validate_creatives_before_adapter_call(
         )
 
     # --- Format compatibility check: creative format vs product accepted formats ---
-    # Build creative_id -> format mapping from fetched creatives
-    creative_format_map: dict[str, str] = {}
-    for creative in creatives_list:
-        if creative.format:
-            creative_format_map[creative.creative_id] = str(creative.format)
+    creatives_by_id = {str(creative.creative_id): creative for creative in creatives_list}
 
     # Collect all product_ids from packages that have creatives
     product_ids_needed: set[str] = set()
@@ -489,6 +491,7 @@ def _validate_creatives_before_adapter_call(
 
         # Build product_id -> set of accepted format id strings
         product_format_map: dict[str, set[str]] = {}
+        products_by_id = {product.product_id: product for product in products_list}
         for product in products_list:
             accepted_formats: set[str] = set()
             if product.format_ids:
@@ -505,12 +508,26 @@ def _validate_creatives_before_adapter_call(
                 continue
 
             accepted = product_format_map.get(package.product_id)
-            if accepted is None or not accepted:
-                continue  # Product not found or has no formats — skip format check
+            package_product = products_by_id.get(package.product_id)
 
             for cid in pkg_creative_ids:
-                creative_fmt = creative_format_map.get(cid)
-                if creative_fmt and creative_fmt not in accepted:
+                package_creative = creatives_by_id.get(cid)
+                if package_creative is None or not package_creative.format:
+                    continue
+                creative_fmt = str(package_creative.format)
+                if creative_fmt.startswith(FORMAT_PREFIX):
+                    if (
+                        package_product is None
+                        or find_format(
+                            product_template_formats(package_product),
+                            {"agent_url": package_creative.agent_url, "id": creative_fmt},
+                        )
+                        is None
+                    ):
+                        validation_errors.append(
+                            f"Creative {cid} uses an unavailable GAM template format for product {package.product_id}"
+                        )
+                elif accepted and creative_fmt not in accepted:
                     validation_errors.append(
                         f"Creative {cid} has format '{creative_fmt}' which is not accepted by "
                         f"product {package.product_id} (accepted formats: {sorted(accepted)})"
@@ -672,12 +689,47 @@ def _build_adapter_asset_from_creative(
     package_assignments: list[PackageAssignmentDict],
     *,
     tenant_id: str,
+    products: "ProductRepository | None" = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Build the asset dict for adapter.creatives_manager.add_creative_assets.
 
     Returns (asset, None) on success, or an error when content or dimensions are missing.
     Shared by approval, automatic creation, and retroactive creative upload.
     """
+    from src.adapters.gam.template_format_ids import FORMAT_PREFIX
+
+    if creative.format and creative.format.startswith(FORMAT_PREFIX):
+        assert products is not None
+        return _build_gam_template_asset(creative, package_assignments, products)
+
+    return _build_standard_adapter_asset(creative, package_assignments, tenant_id=tenant_id)
+
+
+def _build_gam_template_asset(
+    creative: Any, package_assignments: list[PackageAssignmentDict], products: "ProductRepository"
+) -> tuple[dict[str, Any] | None, str | None]:
+    from src.core.format_resolver import find_format
+    from src.services.gam_creative_templates import template_formats_from_products
+
+    fmt = find_format(
+        template_formats_from_products(products), {"agent_url": creative.agent_url, "id": creative.format}
+    )
+    if fmt is None:
+        return None, f"Creative {creative.creative_id} uses an unavailable GAM template format"
+    return {
+        "creative_id": creative.creative_id,
+        "name": creative.name or f"Creative {creative.creative_id}",
+        "package_assignments": package_assignments,
+        "gam_custom_template": (fmt.platform_config or {})["gam"]["template"],
+        "template_assets": (creative.data or {}).get("assets") or {},
+        "width": fmt.format_id.width,
+        "height": fmt.format_id.height,
+    }, None
+
+
+def _build_standard_adapter_asset(
+    creative: Any, package_assignments: list[PackageAssignmentDict], *, tenant_id: str
+) -> tuple[dict[str, Any] | None, str | None]:
     creative_data = creative.data or {}
     format_spec = None
     # Prefer cached spec (same as auto-approval path); fall back to the resolver
@@ -702,14 +754,13 @@ def _build_adapter_asset_from_creative(
         )
     if format_spec is None and creative.format and creative.agent_url and is_dialled_agent_url(creative.agent_url):
         from src.core.exceptions import AdCPFormatNotFoundError
-        from src.core.format_resolver import get_format
+        from src.core.format_resolver import get_agent_format
 
         try:
-            format_spec = get_format(
+            format_spec = get_agent_format(
                 str(creative.format),
                 agent_url=creative.agent_url,
                 tenant_id=tenant_id,
-                product_id=None,
                 # Same buyer-supplied URL as the first fetch above — omitting
                 # provenance here would silently reclassify it as operator
                 # configuration and route it off the egress seam (salesagent-6gpt.1
@@ -1105,7 +1156,7 @@ def execute_approved_media_buy(
 
                     # Convert formats to FormatId objects with comprehensive validation
                     format_ids_list: list[FormatId] = []
-                    formats = product.format_ids or []
+                    formats = package_config.get("format_ids") or product.effective_format_ids or []
 
                     logger.debug(f"[APPROVAL] Converting {len(formats)} formats for package {package_id}")
 
@@ -1148,6 +1199,7 @@ def execute_approved_media_buy(
                         targeting_overlay=targeting_overlay,
                         product_id=product_id,
                         budget=budget,
+                        creative_ids=package_config.get("creative_ids"),
                     )
                     packages.append(media_package)
 
@@ -1295,7 +1347,7 @@ def execute_approved_media_buy(
                         continue
 
                     asset, err = _build_adapter_asset_from_creative(
-                        creative, package_assignment_list, tenant_id=tenant_id
+                        creative, package_assignment_list, tenant_id=tenant_id, products=uow2.products
                     )
                     if err:
                         all_validation_errors.append(err)
@@ -1548,7 +1600,9 @@ def push_creative_to_existing_buy(
             package_assignments: list[PackageAssignmentDict] = [
                 {"package_id": a.package_id, "weight": a.weight or 100} for a in matching
             ]
-            asset, build_err = _build_adapter_asset_from_creative(creative, package_assignments, tenant_id=tenant_id)
+            asset, build_err = _build_adapter_asset_from_creative(
+                creative, package_assignments, tenant_id=tenant_id, products=uow.products
+            )
             if build_err:
                 return False, build_err
             assert asset is not None
@@ -3812,7 +3866,10 @@ async def _create_media_buy_impl(
                                         {"package_id": response_package_id, "weight": 100}
                                     ]
                                     asset, build_err = _build_adapter_asset_from_creative(
-                                        creative, pkg_assignments, tenant_id=tenant.tenant_id
+                                        creative,
+                                        pkg_assignments,
+                                        tenant_id=tenant.tenant_id,
+                                        products=creative_uow.products,
                                     )
                                     if build_err:
                                         raise AdCPValidationError(

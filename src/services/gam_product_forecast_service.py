@@ -154,12 +154,24 @@ def build_forecast_line_item(
     duration_days: int = DEFAULT_FORECAST_DURATION_DAYS,
 ) -> dict[str, Any]:
     config = product.effective_implementation_config
+    from src.services.gam_creative_templates import product_template_formats
+
+    placeholders = _build_creative_placeholders(config)
+    if getattr(product, "implementation_config", None):
+        for fmt in product_template_formats(product):
+            placeholder = (fmt.platform_config or {})["gam"]["placeholder"]
+            if not any(
+                item["size"] == placeholder["size"]
+                and item.get("creativeSizeType", "PIXEL") == placeholder["creativeSizeType"]
+                for item in placeholders
+            ):
+                placeholders.append(placeholder)
     end_time = start_time + timedelta(days=duration_days)
     targeting = _build_inventory_targeting(config)
     line_item = {
         "name": f"{duration_days}d Availability Forecast - {product.name}",
         "targeting": targeting,
-        "creativePlaceholders": _build_creative_placeholders(config),
+        "creativePlaceholders": placeholders,
         "lineItemType": FORECAST_LINE_ITEM_TYPE,
         "priority": FORECAST_LINE_ITEM_PRIORITY,
         "costType": "VCPM" if config.get("cost_type") == "VCPM" else "CPM",

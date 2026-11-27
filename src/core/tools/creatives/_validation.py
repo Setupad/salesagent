@@ -7,6 +7,7 @@ from typing import Any
 
 from adcp.types import CreativeAsset
 
+from src.adapters.gam.template_format_ids import FORMAT_PREFIX
 from src.core.errors.details import EntityRefDetails, ValidationDetails
 from src.core.exceptions import (
     AdCPFormatNotFoundError,
@@ -16,10 +17,36 @@ from src.core.exceptions import (
     AdCPProvenanceRequiredError,
     AdCPValidationError,
 )
-from src.core.format_resolver import is_dialled_agent_url
-from src.core.schemas import Creative, CreativePolicy, CreativeStatusEnum
+from src.core.format_resolver import find_format, is_dialled_agent_url
+from src.core.schemas import Creative, CreativePolicy, CreativeStatusEnum, Format
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_gam_template(creative: CreativeAsset, formats: list[Format], index: int) -> None:
+    from src.adapters.gam.custom_template_payload import TemplateAssetError, parse_template_assets
+
+    ref = creative.format_id
+    field = f"creatives[{index}].format_id"
+    fmt = find_format(formats, ref)
+    if fmt is None:
+        raise AdCPFormatNotFoundError(details=EntityRefDetails(format_id=ref.id), field=field)
+    if any(
+        supplied is not None and supplied != expected
+        for supplied, expected in (
+            (ref.width, fmt.format_id.width),
+            (ref.height, fmt.format_id.height),
+            (ref.duration_ms, None),
+        )
+    ):
+        raise AdCPValidationError(field=field)
+    try:
+        parse_template_assets((fmt.platform_config or {})["gam"]["template"], creative.assets)
+    except TemplateAssetError as exc:
+        field = f"creatives[{index}].assets"
+        if exc.asset_id:
+            field += f".{exc.asset_id}"
+        raise AdCPValidationError(field=field, internal_detail=exc) from exc
 
 
 def _get_field(obj: Any, field: str, default: Any = None) -> Any:
@@ -37,6 +64,8 @@ def _validate_creative_input(
     registry: Any,
     principal_id: str,
     index: int = 0,
+    *,
+    template_formats: list[Format] | None = None,
 ) -> Creative:
     """Validate a CreativeAsset and return a validated Creative model.
 
@@ -116,6 +145,9 @@ def _validate_creative_input(
     # Validate format exists in creative agent
     agent_url = str(format_value.agent_url)
     format_id = format_value.id
+    if format_id.startswith(FORMAT_PREFIX):
+        _validate_gam_template(creative, template_formats or [], index)
+        return validated_creative
 
     # Skip external validation for adapter-provided formats (non-HTTP URLs)
     # These formats are served by the adapter itself (e.g., broadstreet://default)

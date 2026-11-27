@@ -183,7 +183,7 @@ def _mock_product(product_id: str = "prod_1", currency: str = "USD") -> MagicMoc
     product.name = "Test Product"
     product.pricing_options = [pricing_option]
     product.delivery_type = "non_guaranteed"
-    product.format_ids = [{"agent_url": "http://agent.test", "id": "fmt_1"}]
+    product.effective_format_ids = [{"agent_url": "http://agent.test", "id": "fmt_1"}]
     return product
 
 
@@ -734,7 +734,7 @@ class TestCreateMediaBuyValidation:
 class TestBuildAdapterAssetFormatFallback:
     """_build_adapter_asset_from_creative format-spec fallback ( TQ-04).
 
-    Cache-miss (None) falls back to format_resolver.get_format; a genuinely
+    Cache-miss (None) falls back to format_resolver.get_agent_format; a genuinely
     unknown format proceeds with no spec (raw-data extraction); a typed
     transient AdCPSalesAgentError propagates from EITHER fetch — never degraded into a
     missing-spec asset error.
@@ -756,7 +756,7 @@ class TestBuildAdapterAssetFormatFallback:
         spec = MagicMock()
         with (
             patch("src.core.tools.media_buy_create._get_format_spec_sync", return_value=None),
-            patch("src.core.format_resolver.get_format", return_value=spec) as resolver,
+            patch("src.core.format_resolver.get_agent_format", return_value=spec) as resolver,
         ):
             asset, err = _build_adapter_asset_from_creative(
                 self._creative(), [{"package_id": "p1", "weight": 100}], tenant_id="t1"
@@ -765,7 +765,6 @@ class TestBuildAdapterAssetFormatFallback:
             "display_300x250",
             agent_url="https://creative.adcontextprotocol.org",
             tenant_id="t1",
-            product_id=None,
             provenance=CounterpartyUrl(field=None),
         )
         assert err is None and asset is not None
@@ -776,7 +775,7 @@ class TestBuildAdapterAssetFormatFallback:
 
         with (
             patch("src.core.tools.media_buy_create._get_format_spec_sync", return_value=None),
-            patch("src.core.format_resolver.get_format", side_effect=AdCPFormatNotFoundError()),
+            patch("src.core.format_resolver.get_agent_format", side_effect=AdCPFormatNotFoundError()),
         ):
             asset, err = _build_adapter_asset_from_creative(
                 self._creative(), [{"package_id": "p1", "weight": 100}], tenant_id="t1"
@@ -794,7 +793,7 @@ class TestBuildAdapterAssetFormatFallback:
                 "src.core.tools.media_buy_create._get_format_spec_sync",
                 side_effect=AdCPRateLimitError(),
             ),
-            patch("src.core.format_resolver.get_format") as resolver,
+            patch("src.core.format_resolver.get_agent_format") as resolver,
         ):
             with pytest.raises(AdCPRateLimitError):
                 _build_adapter_asset_from_creative(
@@ -809,7 +808,7 @@ class TestBuildAdapterAssetFormatFallback:
         with (
             patch("src.core.tools.media_buy_create._get_format_spec_sync", return_value=None),
             patch(
-                "src.core.format_resolver.get_format",
+                "src.core.format_resolver.get_agent_format",
                 side_effect=AdCPServiceUnavailableError(),
             ),
         ):
@@ -824,13 +823,13 @@ class TestBuildAdapterAssetFormatFallback:
         ``_build_adapter_asset_from_creative`` dials the SAME buyer-supplied
         ``creative.agent_url`` twice: once through ``_get_format_spec_sync``
         (already passes ``CounterpartyUrl(field=None)``), and again through
-        ``format_resolver.get_format`` when the first dial misses. Omitting
+        ``format_resolver.get_agent_format`` when the first dial misses. Omitting
         provenance on the second dial silently reclassifies a buyer-chosen URL
         as operator configuration, so a subsequent refusal on that URL comes
         back CONFIGURATION_ERROR/terminal instead of VALIDATION_ERROR/correctable
         (salesagent-6gpt.1 diff-review round 1 BLOCKING finding, proven
         load-bearing by round 2's executed trace: the fix routes the same
-        provenance through ``format_resolver.get_format`` ->
+        provenance through ``format_resolver.get_agent_format`` ->
         ``fetch_format_spec`` -> ``registry.get_format`` ->
         ``get_formats_for_agent`` -> ``is_counterparty`` -> the egress seam).
 
@@ -2007,7 +2006,7 @@ class TestUpdateMediaBuyCreativeIds:
         mock_package.package_config = {"product_id": "prod_1"}
 
         mock_product = MagicMock()
-        mock_product.format_ids = []
+        mock_product.effective_format_ids = []
         mock_product.placements = None
 
         with (
@@ -2171,7 +2170,7 @@ class TestUpdateMediaBuyCreativeIds:
         mock_package.package_config = {"product_id": "prod_1"}
 
         mock_product = MagicMock()
-        mock_product.format_ids = [{"agent_url": "http://agent.test", "id": "display_300x250"}]
+        mock_product.effective_format_ids = [{"agent_url": "http://agent.test", "id": "display_300x250"}]
         mock_product.name = "Test Product"
         mock_product.placements = None
 
@@ -2257,7 +2256,7 @@ class TestUpdateMediaBuyCreativeIds:
         mock_package.package_config = {"product_id": "prod_1"}
 
         mock_product = MagicMock()
-        mock_product.format_ids = [{"agent_url": "http://agent.test", "id": "display_300x250"}]
+        mock_product.effective_format_ids = [{"agent_url": "http://agent.test", "id": "display_300x250"}]
         mock_product.name = "Test Product"
         mock_product.placements = None
 
@@ -2359,7 +2358,7 @@ class TestUpdateMediaBuyCreativeIds:
         mock_package.package_config = {"product_id": "prod_1"}
 
         mock_product = MagicMock()
-        mock_product.format_ids = []
+        mock_product.effective_format_ids = []
         mock_product.placements = None
 
         with (
