@@ -19,6 +19,8 @@ from adcp.types import ReportingCapabilities as LibraryReportingCapabilities
 from adcp.types._generated import MediaChannel
 from adcp.types.generated_poc.pricing_options.time_option import Parameters as TimeParameters
 
+from src.adapters.gam.frequency import GAM_FREQUENCY_CAP_UNIT
+
 # Import our extended Product (includes implementation_config) and the local
 # pricing member subclasses (our extra policy + internal adapter annotations)
 # — not the raw SDK types (Pattern #1 / local-schema-imports guard).
@@ -544,5 +546,8 @@ def convert_product_model_to_schema(product_model, adapter_type: str | None = No
         selectable_key_value_pairs = targeting_template.get("selectable_key_value_pairs")
         if isinstance(selectable_key_value_pairs, dict) and selectable_key_value_pairs:
             _add_prebid_product_extension(product_data, "selectable_key_value_pairs", selectable_key_value_pairs)
+
+    if adapter_type and adapter_type.lower() in {"gam", "google_ad_manager"}:
+        product_data["overlay_support"] = {"frequency_cap_support": {"supported_per_units": [GAM_FREQUENCY_CAP_UNIT]}}
 
     return Product(**product_data)

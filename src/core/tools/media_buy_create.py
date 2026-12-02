@@ -78,6 +78,8 @@ from enum import StrEnum
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.adapters.base import AdapterCreateRequest, AdapterCreateResult
+from src.adapters.gam.frequency import validate_requested_frequency_cap
+from src.adapters.google_ad_manager import GoogleAdManager
 from src.core.audit_logger import get_audit_logger
 from src.core.context_manager import get_context_manager
 from src.core.database.models import AdapterConfig, CurrencyLimit, MediaBuy, PersistedMediaBuyStatus, Tenant
@@ -2743,6 +2745,12 @@ async def _create_media_buy_impl(
     # Principal already validated earlier (before context creation) to avoid foreign key errors
 
     try:
+        adapter = get_adapter(identity)
+        if isinstance(adapter, GoogleAdManager):
+            for index, package in enumerate(req.packages or []):
+                if package.targeting_overlay is not None:
+                    validate_requested_frequency_cap(package.targeting_overlay.frequency_cap, index)
+
         # Handle incoming creatives array in packages (upload to library and get IDs)
         # This MUST happen BEFORE checking manual approval so creatives are uploaded for BOTH manual and auto flows
         logger.info(f"[INLINE_CREATIVE_DEBUG] req.packages exists: {req.packages is not None}")
@@ -2776,8 +2784,6 @@ async def _create_media_buy_impl(
                 if step:
                     ctx_manager.update_workflow_step(step.step_id, status="failed", error_message=str(e))
                 raise
-
-        adapter = get_adapter(identity)
 
         # Check if manual approval is required
         # Use tenant.human_review_required as the authoritative source, with adapter setting as fallback.

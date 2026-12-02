@@ -65,7 +65,7 @@ def given_update_case(ctx: dict, case: str) -> None:
         request["revision"] = ctx["env"].targeting_revision()
     elif case in {"custom", "invalid-custom", "soap-audience"}:
         overlay = request["packages"][0]["targeting_overlay"]
-        overlay["frequency_cap"] = {"max_impressions": 5, "per": "devices", "window": {"interval": 1, "unit": "days"}}
+        overlay["frequency_cap"] = {"max_impressions": 5, "per": "custom", "window": {"interval": 1, "unit": "days"}}
         overlay["custom"] = {"gam": {"key_value_pairs": {"CxSegments": ["female"]}}}
 
 

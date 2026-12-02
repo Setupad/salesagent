@@ -61,10 +61,10 @@ class PackageForecastEnv(ProductEnv):
         self.package_overlay = {"geo_countries": ["LV"]} if overlay.startswith("LV") else {}
         if "Cxense Female" in overlay:
             self.package_overlay["custom"] = {"gam": {"key_value_pairs": {"CxSegments": ["female"]}}}
-        if overlay == "cookies":
+        if overlay == "custom cap":
             self.package_overlay["frequency_cap"] = {
                 "max_impressions": 1,
-                "per": "cookies",
+                "per": "custom",
                 "window": {"interval": 1, "unit": "days"},
             }
         self.mock[

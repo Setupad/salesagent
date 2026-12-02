@@ -81,7 +81,7 @@ def when_refine(ctx: dict, overlay: str) -> None:
     if overlay != "none":
         targeting["geo_countries"] = ["LV"]
     if overlay == "geo-cap":
-        targeting["frequency_cap"] = {"max_impressions": 5, "per": "devices", "window": {"interval": 1, "unit": "days"}}
+        targeting["frequency_cap"] = {"max_impressions": 5, "per": "custom", "window": {"interval": 1, "unit": "days"}}
     if overlay == "geo-custom":
         targeting["custom"] = {"gam": {"key_value_pairs": {"CxSegments": ["female"]}}}
     entry = {

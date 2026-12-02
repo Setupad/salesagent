@@ -25,6 +25,7 @@ from src.core.exceptions import (
     AdCPValidationError,
 )
 from src.core.helpers import enum_value
+from src.core.helpers.adapter_helpers import resolve_tenant_adapter_type
 from src.core.helpers.channel_helpers import effective_channel_names
 from src.core.helpers.pricing_helpers import discounted_rate
 from src.core.resolved_identity import PublicIdentity
@@ -343,14 +344,13 @@ async def _get_products_impl(req: GetProductsRequest, identity: PublicIdentity) 
             details=PolicyViolationDetails(violated_rules=policy_result.restrictions or [])
         )
 
-    # Resolve adapter type for delivery_measurement defaults
-    tenant_adapter_type = tenant.ad_server
-
     # Query products via repository (tenant-scoped)
     from src.core.database.repositories.uow import ProductUoW
 
     with ProductUoW(tenant.tenant_id) as uow:
         assert uow.products is not None
+        assert uow.adapter_config is not None
+        tenant_adapter_type = resolve_tenant_adapter_type(tenant, adapter_config_repo=uow.adapter_config)
         db_products = uow.products.list_all()
 
         # Convert database Product models to AdCP Product schema

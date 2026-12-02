@@ -34,11 +34,10 @@ def test_suppression_preserves_exact_interval(minutes: int, interval: int, unit:
     assert build_frequency_caps(None, cap, for_forecast=True) == expected
 
 
-@pytest.mark.parametrize("entity", ["devices", "cookies"])
-def test_count_and_cooldown_are_both_preserved(entity: str) -> None:
+def test_count_and_cooldown_are_both_preserved() -> None:
     cap = FrequencyCap(
         max_impressions=7,
-        per=entity,
+        per="custom",
         window={"interval": 2, "unit": "days"},
         suppress={"interval": 120, "unit": "seconds"},
     )
@@ -61,7 +60,7 @@ def test_count_and_cooldown_are_both_preserved(entity: str) -> None:
         ({"suppress_minutes": 60, "scope": "media_buy"}, "scope"),
         ({"suppress_minutes": 60, "suppress": {"interval": 90, "unit": "minutes"}}, "suppress_minutes"),
         ({"max_impressions": 5}, "per"),
-        ({"max_impressions": 5, "per": "devices"}, "window"),
+        ({"max_impressions": 5, "per": "custom"}, "window"),
         ({"suppress_minutes": 60, "window": {"interval": 1, "unit": "days"}}, "max_impressions"),
         ({}, ""),
     ],
@@ -72,16 +71,17 @@ def test_unrepresentable_frequency_is_rejected(payload: dict, field: str) -> Non
     assert error.value.field == "targeting_overlay.frequency_cap" + (f".{field}" if field else "")
 
 
-@pytest.mark.parametrize("entity", ["individuals", "households", "accounts", "custom"])
-def test_unsupported_entity_is_rejected(entity: str) -> None:
+@pytest.mark.parametrize("entity", ["individuals", "households", "accounts", "devices", "cookies"])
+@pytest.mark.parametrize("for_forecast", [False, True])
+def test_unsupported_entity_is_rejected(entity: str, for_forecast: bool) -> None:
     cap = FrequencyCap(max_impressions=5, per=entity, window={"interval": 1, "unit": "days"})
     with pytest.raises(AdCPValidationError) as error:
-        build_frequency_caps(None, cap, for_forecast=True)
+        build_frequency_caps(None, cap, for_forecast=for_forecast)
     assert error.value.field == "targeting_overlay.frequency_cap.per"
 
 
 def test_campaign_count_is_available_only_for_creation() -> None:
-    cap = FrequencyCap(max_impressions=5, per="devices", window={"interval": 1, "unit": "campaign"})
+    cap = FrequencyCap(max_impressions=5, per="custom", window={"interval": 1, "unit": "campaign"})
     assert build_frequency_caps(None, cap) == [{"maxImpressions": 5, "numTimeUnits": 1, "timeUnit": "LIFETIME"}]
     with pytest.raises(AdCPValidationError) as error:
         build_frequency_caps(None, cap, for_forecast=True)
@@ -90,7 +90,7 @@ def test_campaign_count_is_available_only_for_creation() -> None:
 
 def test_product_and_buyer_caps_merge_without_mutating_product() -> None:
     product_caps = [{"max_impressions": 8, "time_range": 24, "time_unit": "HOUR"}]
-    cap = FrequencyCap(max_impressions=5, per="cookies", window={"interval": 1, "unit": "days"})
+    cap = FrequencyCap(max_impressions=5, per="custom", window={"interval": 1, "unit": "days"})
     assert build_frequency_caps(product_caps, cap, for_forecast=True) == [
         {"maxImpressions": 5, "numTimeUnits": 24, "timeUnit": "HOUR"}
     ]
@@ -106,7 +106,7 @@ def test_equivalent_interval_merges_before_same_unit_conflict(reverse_order: boo
     ]
     if reverse_order:
         product_caps.reverse()
-    cap = FrequencyCap(max_impressions=3, per="devices", window={"interval": 2, "unit": "hours"})
+    cap = FrequencyCap(max_impressions=3, per="custom", window={"interval": 2, "unit": "hours"})
     result = build_frequency_caps(product_caps, cap, for_forecast=for_forecast)
     assert sorted(result, key=lambda item: item["maxImpressions"]) == [
         {"maxImpressions": 3, "numTimeUnits": 120, "timeUnit": "MINUTE"},
@@ -129,9 +129,7 @@ def test_creation_preserves_product_caps(unit: str) -> None:
 
 
 def test_duplicate_unit_with_distinct_ranges_is_rejected() -> None:
-    cap = FrequencyCap(
-        suppress_minutes=30, max_impressions=5, per="devices", window={"interval": 90, "unit": "minutes"}
-    )
+    cap = FrequencyCap(suppress_minutes=30, max_impressions=5, per="custom", window={"interval": 90, "unit": "minutes"})
     with pytest.raises(AdCPValidationError) as error:
         build_frequency_caps(None, cap, for_forecast=True)
     assert error.value.field == "targeting_overlay.frequency_cap"

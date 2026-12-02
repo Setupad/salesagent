@@ -1134,6 +1134,9 @@ class GAMOrdersManager:
                     capability="targeting_update_without_line_item", package_id=update.package_id
                 )
             )
+        frequency_caps = build_frequency_caps(
+            update.implementation_config.get("frequency_caps"), update.targeting_overlay.frequency_cap
+        )
         service = self.client_manager.get_service("LineItemService")
         statement = (
             ad_manager.StatementBuilder()
@@ -1173,9 +1176,7 @@ class GAMOrdersManager:
         elif buyer_custom:
             merged["customTargeting"] = buyer_custom
         line_item["targeting"] = merged
-        line_item["frequencyCaps"] = build_frequency_caps(
-            update.implementation_config.get("frequency_caps"), update.targeting_overlay.frequency_cap
-        )
+        line_item["frequencyCaps"] = frequency_caps
         if update.rate is not None and update.rate != update.previous_rate:
             _validate_unstarted_rate_change(line_item, update)
             line_item["costPerUnit"] = {"currencyCode": update.currency, "microAmount": int(update.rate * 1_000_000)}

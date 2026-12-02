@@ -17,7 +17,12 @@ import pytest
 
 from src.adapters.base import AdapterCreateRequest
 from src.adapters.google_ad_manager import GoogleAdManager
-from src.core.schemas import CreateMediaBuyRequest, FormatId, MediaPackage, PackageRequest
+from src.core.exceptions import AdCPValidationError
+from src.core.resolved_identity import TransportProtocol
+from src.core.schemas import CreateMediaBuyRequest, FormatId, MediaPackage, PackageRequest, Targeting
+from src.core.tools._boundary import failure_response
+from src.core.tools._wire import to_wire
+from tests.helpers.envelope_assertions import assert_envelope_shape
 
 
 @pytest.fixture
@@ -450,6 +455,29 @@ class TestGAMAdapterErrorTaxonomy:
                 )
 
         assert exc_info.value.error_code == "AD_SERVER_CREATE_FAILED"
+
+    def test_unsupported_frequency_unit_does_not_create_order(self, mock_principal, sample_request, sample_packages):
+        adapter = _build_gam_adapter(mock_principal)
+        sample_packages[-1].targeting_overlay = Targeting(
+            frequency_cap={"max_impressions": 1, "per": "individuals", "window": {"interval": 1, "unit": "days"}}
+        )
+        with (
+            patch.object(adapter.orders_manager, "create_order") as create_order,
+            patch("src.core.database.database_session.get_db_session") as mock_db_session,
+        ):
+            _stub_product_session(mock_db_session)
+            start = datetime.now(UTC)
+            with pytest.raises(AdCPValidationError) as error:
+                adapter.create_media_buy(sample_request, sample_packages, start, start + timedelta(days=1))
+
+        create_order.assert_not_called()
+        assert_envelope_shape(
+            to_wire(failure_response(TransportProtocol.REST, "create_media_buy", error.value)),
+            "VALIDATION_ERROR",
+            recovery="correctable",
+            field="targeting_overlay.frequency_cap.per",
+            details={"rejected_value": "individuals", "accepted_values": ["custom"]},
+        )
 
 
 class TestGAMAdapterSeamPreservesClassification:

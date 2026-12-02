@@ -98,7 +98,7 @@ def test_package_forecast_combines_dayparts_and_frequency() -> None:
                 {"days": ["friday"], "start_hour": 12, "end_hour": 14},
                 {"days": ["friday"], "start_hour": 13, "end_hour": 16},
             ],
-            frequency_cap={"max_impressions": 5, "per": "devices", "window": {"interval": 1, "unit": "days"}},
+            frequency_cap={"max_impressions": 5, "per": "custom", "window": {"interval": 1, "unit": "days"}},
         ),
     )
     pricing = VcpmPricingOption(pricing_option_id="fixed", currency="EUR", fixed_price=10)
@@ -312,7 +312,7 @@ def test_package_forecast_preserves_product_custom_targeting(config_key: str, ov
     overlays = {
         "none": None,
         "cap": Targeting(
-            frequency_cap={"max_impressions": 1, "per": "cookies", "window": {"interval": 1, "unit": "days"}}
+            frequency_cap={"max_impressions": 1, "per": "custom", "window": {"interval": 1, "unit": "days"}}
         ),
         "geo": Targeting(geo_countries=["LV"]),
         "custom": Targeting(custom={"gam": {"key_value_pairs": {"segment": ["female"]}}}),

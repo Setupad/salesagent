@@ -37,6 +37,7 @@ from src.adapters.base import (
 
 # Import modular components
 from src.adapters.gam.client import GAMClientManager
+from src.adapters.gam.frequency import build_frequency_caps
 from src.adapters.gam.managers import (
     GAMCreativesManager,
     GAMInventoryManager,
@@ -513,6 +514,10 @@ class GoogleAdManager(AdServerAdapter):
 
             # Cast to dict to satisfy mypy (products_map values are dict[str, Any])
             product_impl_config = cast(dict[str, Any], product_config.get("implementation_config", {}))
+            build_frequency_caps(
+                product_impl_config.get("frequency_caps"),
+                package.targeting_overlay.frequency_cap if package.targeting_overlay else None,
+            )
             has_ad_units = product_impl_config.get("targeted_ad_unit_ids")
             has_placements = product_impl_config.get("targeted_placement_ids")
 

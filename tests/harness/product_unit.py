@@ -129,6 +129,7 @@ class ProductEnv(ProductMixin, BaseTestEnv):
         self._uow_instance = MagicMock()
         self._uow_instance.products = MagicMock()
         self._uow_instance.products.list_all.return_value = []
+        self._uow_instance.adapter_config.find_by_tenant.return_value = None
         self._uow_instance.__enter__ = MagicMock(return_value=self._uow_instance)
         self._uow_instance.__exit__ = MagicMock(return_value=False)
         self.mock["uow"].return_value = self._uow_instance

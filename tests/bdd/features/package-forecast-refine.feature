@@ -56,7 +56,7 @@ Feature: Check an exact package through product refinement
     Examples:
       | overlay             |
       | none                |
-      | cookies             |
+      | custom cap          |
       | LV                  |
       | LV and Cxense Female |
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from src.adapters import AdServerAdapter
     from src.core.database.models import Tenant as DBTenant
+    from src.core.database.repositories.adapter_config import AdapterConfigRepository
     from src.core.resolved_identity import ResolvedIdentity
     from src.core.tenant_context import TenantContext
     from src.core.utils.mcp_client import SignMcpAttempt
@@ -177,7 +178,9 @@ def _resolve_tenant_id_and_fallback_adapter(tenant: TenantLike) -> tuple[str, st
     return tenant.tenant_id, tenant.ad_server or "mock"
 
 
-def resolve_tenant_adapter_type(tenant: TenantLike) -> str:
+def resolve_tenant_adapter_type(
+    tenant: TenantLike, *, adapter_config_repo: AdapterConfigRepository | None = None
+) -> str:
     """Resolve the authoritative ad-server adapter type for a tenant.
 
     Single source of truth for adapter-TYPE resolution: ``AdapterConfig.adapter_type``
@@ -196,9 +199,12 @@ def resolve_tenant_adapter_type(tenant: TenantLike) -> str:
     tenant_id, selected_adapter = _resolve_tenant_id_and_fallback_adapter(resolved_tenant)
     logger.info(f"[ADAPTER_SELECT] Initial selected_adapter from tenant.ad_server: {selected_adapter}")
 
-    from src.core.database.repositories.adapter_config import read_adapter_config
+    if adapter_config_repo is None:
+        from src.core.database.repositories.adapter_config import read_adapter_config
 
-    config_row = read_adapter_config(tenant_id)
+        config_row = read_adapter_config(tenant_id)
+    else:
+        config_row = adapter_config_repo.find_by_tenant()
     if config_row and config_row.adapter_type:
         selected_adapter = config_row.adapter_type
         logger.info(f"[ADAPTER_SELECT] Using AdapterConfig.adapter_type: {selected_adapter}")

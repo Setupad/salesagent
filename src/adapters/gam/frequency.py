@@ -1,12 +1,19 @@
 from typing import Any
 
-from adcp.types import Duration
+from adcp.types import Duration, ReachUnit
 
+from src.core.errors.details import ValidationDetails
 from src.core.exceptions import AdCPValidationError
 from src.core.schemas import FrequencyCap
 
+GAM_FREQUENCY_CAP_UNIT = ReachUnit.custom.value
 _MINUTES_PER_UNIT = {"MINUTE": 1, "HOUR": 60, "DAY": 1440, "WEEK": 10080}
 _CREATION_UNITS = {*_MINUTES_PER_UNIT, "MONTH", "LIFETIME", "POD", "STREAM"}
+
+
+def validate_requested_frequency_cap(cap: FrequencyCap | None, package_index: int) -> None:
+    if cap is not None:
+        build_frequency_caps(None, cap, buyer_field=f"packages[{package_index}].targeting_overlay.frequency_cap")
 
 
 def build_frequency_caps(
@@ -14,6 +21,7 @@ def build_frequency_caps(
     buyer_cap: FrequencyCap | None = None,
     *,
     for_forecast: bool = False,
+    buyer_field: str = "targeting_overlay.frequency_cap",
 ) -> list[dict[str, Any]]:
     caps: list[dict[str, Any]] = []
     for index, cap in enumerate(product_caps or []):
@@ -28,18 +36,20 @@ def build_frequency_caps(
             raise AdCPValidationError(field=f"{field}.time_unit")
         caps.append({"maxImpressions": impressions, "numTimeUnits": interval, "timeUnit": unit})
     if buyer_cap is not None:
-        caps.extend(_buyer_frequency_caps(buyer_cap, for_forecast=for_forecast))
+        caps.extend(_buyer_frequency_caps(buyer_cap, buyer_field, for_forecast=for_forecast))
     return _merge_frequency_caps(caps)
 
 
-def _buyer_frequency_caps(cap: FrequencyCap, *, for_forecast: bool) -> list[dict[str, Any]]:
-    field = "targeting_overlay.frequency_cap"
+def _buyer_frequency_caps(cap: FrequencyCap, field: str, *, for_forecast: bool) -> list[dict[str, Any]]:
     if getattr(cap, "scope", "package") != "package":
         raise AdCPValidationError(field=f"{field}.scope")
     if cap.model_extra:
         raise AdCPValidationError(field=f"{field}.{next(iter(cap.model_extra))}")
-    if cap.per is not None and cap.per.value not in {"devices", "cookies"}:
-        raise AdCPValidationError(field=f"{field}.per")
+    if cap.per is not None and cap.per.value != GAM_FREQUENCY_CAP_UNIT:
+        raise AdCPValidationError(
+            field=f"{field}.per",
+            details=ValidationDetails(rejected_value=cap.per.value, accepted_values=[GAM_FREQUENCY_CAP_UNIT]),
+        )
     caps = []
     if cap.max_impressions is not None:
         if cap.per is None or cap.window is None:

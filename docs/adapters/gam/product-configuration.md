@@ -267,6 +267,27 @@ The authoritative field list is the `GAMImplementationConfig` schema in `src/ada
 
 #### Frequency caps
 
+Buyers choose the cap in `packages[].targeting_overlay.frequency_cap`. For example:
+
+```json
+{
+  "max_impressions": 1,
+  "per": "custom",
+  "window": {"interval": 1, "unit": "days"}
+}
+```
+
+Google Ad Manager (GAM) counts impressions against the available user identifier.
+It doesn't guarantee that it recognizes the same person across devices.
+The adapter accepts only `custom` for `per`.
+
+For GAM products, `get_products` publishes `overlay_support.frequency_cap_support.supported_per_units: ["custom"]`.
+This optional response field follows the [AdCP 3.2.2 product capability shape](https://github.com/adcontextprotocol/adcp/blob/v3.2.2/dist/schemas/3.2.2/core/frequency-cap-constraints.json).
+The agent still serves [AdCP 3.1.1](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/dist/schemas/3.1.1/core/product.json), which permits additional product fields.
+The [3.1.1 frequency-cap enforcement scenario](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/dist/compliance/3.1.1/domains/media-buy/scenarios/frequency_cap_enforcement.yaml) tests `individuals`, not this GAM-specific counting unit.
+
+The following configuration applies to caps set by the seller, independently of buyer caps:
+
 - **Field**: `frequency_caps`
 - **Type**: Array of objects
 - **Structure**:

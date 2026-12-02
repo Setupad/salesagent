@@ -20,6 +20,8 @@ from adcp.types import GeneratedTaskStatus as AdcpTaskStatus
 from adcp.types import MediaBuyStatus
 
 from src.adapters.base import AdServerAdapter
+from src.adapters.gam.frequency import validate_requested_frequency_cap
+from src.adapters.google_ad_manager import GoogleAdManager
 from src.adapters.package_targeting import PackageTargetingUpdate
 from src.core.helpers.price_breakdown import price_breakdown_from_pricing_info
 from src.core.helpers.targeting_pricing import TargetingPricingRules, pricing_info_with_quote, quote_targeting_rate
@@ -634,9 +636,11 @@ def _update_media_buy_impl(
                 # can't bypass unknown-field rejection, managed-only dimension checks, or
                 # same-value geo inclusion/exclusion overlap by sending changes through update.
                 overlay_violations: dict[str, object] = {}
-                for pkg_update in req.packages:
+                for index, pkg_update in enumerate(req.packages):
                     if pkg_update.targeting_overlay is None:
                         continue
+                    if isinstance(adapter, GoogleAdManager):
+                        validate_requested_frequency_cap(pkg_update.targeting_overlay.frequency_cap, index)
                     overlay_violations.update(collect_targeting_violations(pkg_update.targeting_overlay))
                 if overlay_violations:
                     # Canonical code per the generated storyboard (UC-002 @ext-f and UC-003
