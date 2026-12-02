@@ -19,6 +19,7 @@ from src.adapters.gam.utils.error_handler import RetryConfig, with_retry
 from src.core.errors.details import ValidationDetails
 from src.core.exceptions import AdCPAdapterError, AdCPSalesAgentError, AdCPValidationError, adcp_error_for
 from src.core.tool_error_logging import record_boundary_error
+from tests.factories import PrincipalFactory
 
 _BOUNDARY_LOGGER = "src.core.tool_error_logging"
 
@@ -135,3 +136,35 @@ def test_two_refusals_sharing_one_code_are_distinguishable_in_the_record(caplog)
     assert "field=packages" in packages, packages
     assert "no inventory matched" in reasons, reasons
     assert packages != reasons, "two different refusals must not produce the same record"
+
+
+@pytest.mark.parametrize("transport", ["mcp", "a2a", "rest"])
+@pytest.mark.parametrize("principal_id", ["test_advertiser", None])
+def test_boundary_sinks_use_resolved_advertiser_name(mocker, transport, principal_id):
+    identity = PrincipalFactory.make_public_identity(principal_id=principal_id)
+    principal_name = identity.principal.name if identity.principal is not None else "anonymous"
+    error = AdCPValidationError(field="brief")
+    activity = mocker.patch("src.services.activity_feed.activity_feed.log_error")
+    audit = mocker.patch("src.core.audit_logger.get_audit_logger").return_value
+    lookup = mocker.patch(
+        "src.core.database.repositories.uow.get_db_session",
+        side_effect=AssertionError("The identity already carries the advertiser name"),
+    )
+
+    record_boundary_error(transport, "get_products", error, identity=identity)
+
+    activity.assert_called_once_with(
+        tenant_id=identity.tenant_id,
+        principal_name=principal_name,
+        error_message=f"get_products: {error.message}",
+        error_code=error.error_code,
+    )
+    audit.log_operation.assert_called_once_with(
+        operation="get_products",
+        principal_name=principal_name,
+        principal_id=principal_id or "anonymous",
+        adapter_id=f"{transport}_boundary",
+        success=False,
+        error=error.message,
+    )
+    lookup.assert_not_called()

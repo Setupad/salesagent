@@ -80,6 +80,7 @@ def record_boundary_error(
         error: The exception that fired at the boundary.
         identity: The resolved caller, when the boundary had one. Without it the activity
             feed and audit log are skipped; the log line still captures the error.
+            Both sinks use the advertiser name from this identity.
 
     Behavior:
         1. stdlib logger: WARNING for a typed ``AdCPSalesAgentError`` (the buyer-correctable
@@ -146,23 +147,7 @@ def record_boundary_error(
     if not tenant_id:
         return
 
-    # Look up the principal name from the database if we have a principal_id
-    principal_name = "anonymous"
-    if principal_id and tenant_id:
-        try:
-            from src.core.database.repositories.uow import PrincipalUoW
-
-            with PrincipalUoW(tenant_id) as uow:
-                principal = uow.principals.get(principal_id)
-                if principal:
-                    principal_name = principal.name
-                else:
-                    principal_name = principal_id
-        except Exception:
-            # If we can't look up the name, fall back to the ID
-            principal_name = principal_id or "anonymous"
-    elif principal_id:
-        principal_name = principal_id
+    principal_name = identity.principal.name if identity is not None and identity.principal is not None else "anonymous"
 
     try:
         from src.services.activity_feed import activity_feed
