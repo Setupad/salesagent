@@ -16,6 +16,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import joinedload
 
+from src.adapters.gam.client import GAMClientManager
+from src.adapters.gam.product_targeting import CONFIG_KEY as GAM_TARGETING_KEY
+from src.adapters.gam.product_targeting import DIMENSIONS, load_targeting_options
 from src.admin.form_validation import sanitize_form_data
 from src.admin.utils import require_tenant_access
 from src.admin.utils.audit_decorator import log_admin_action
@@ -38,7 +41,7 @@ from src.core.exceptions import AdCPConfigurationError
 from src.core.schemas import Format
 from src.services.background_sync_service import start_product_forecast_refresh_background
 from src.services.gam_creative_templates import GAMTemplateConfigurationError, apply_template_selection, load_catalog
-from src.services.gam_product_config_service import GAMProductConfigService
+from src.services.gam_product_config_service import GAMProductConfigService, GAMProductTargetingError
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +77,45 @@ def _apply_gam_template_picker(
         flash("Could not verify creative templates in GAM. Try again.", "error")
         return False
     return True
+
+
+def _gam_targeting_options(adapter_configs: AdapterConfigRepository) -> dict[str, dict[int, str]]:
+    config = adapter_configs.find_by_tenant()
+    if not config or not config.gam_network_code:
+        raise GAMProductTargetingError("Connect this tenant to Google Ad Manager to edit GAM targeting.")
+    client = GAMClientManager(adapter_configs.get_gam_config(config), config.gam_network_code)
+    options = load_targeting_options(client.get_client().GetDataDownloader())
+    if not any(options.values()):
+        raise GAMProductTargetingError("GAM returned no targeting options.")
+    return options
+
+
+def _renderable_gam_targeting_options(
+    tenant_id: str, adapter_configs: AdapterConfigRepository
+) -> dict[str, dict[int, str]]:
+    try:
+        return _gam_targeting_options(adapter_configs)
+    except GAMProductTargetingError as exc:
+        flash(str(exc), "warning")
+    except (AdCPConfigurationError, GoogleAdsError, OSError):
+        logger.exception("Could not load GAM targeting for tenant %s", tenant_id)
+    return {}
+
+
+def _apply_gam_targeting_picker(
+    config: dict[str, Any], tenant_id: str, adapter_configs: AdapterConfigRepository
+) -> dict[str, Any] | None:
+    if not any(field.startswith(f"{GAM_TARGETING_KEY}:") for field in request.form):
+        return config
+    try:
+        options = _gam_targeting_options(adapter_configs)
+        return GAMProductConfigService.apply_targeting_selection(config, request.form, options)
+    except GAMProductTargetingError as exc:
+        flash(str(exc), "error")
+    except (AdCPConfigurationError, GoogleAdsError, OSError):
+        logger.exception("Could not verify GAM targeting for tenant %s", tenant_id)
+        flash("Could not verify targeting in GAM. Try again.", "error")
+    return None
 
 
 def _apply_selectable_key_value_pairs(targeting_template: dict[str, Any], form_data: dict[str, Any]) -> None:
@@ -1843,11 +1885,14 @@ def edit_product(tenant_id, product_id):
                     # Store targeting_template in product
                     product.targeting_template = targeting_template
 
-                    if not _apply_gam_template_picker(
-                        base_config, tenant_id, AdapterConfigRepository(db_session, tenant_id)
+                    adapter_configs = AdapterConfigRepository(db_session, tenant_id)
+                    targeting_config = _apply_gam_targeting_picker(base_config, tenant_id, adapter_configs)
+                    if targeting_config is None or not _apply_gam_template_picker(
+                        targeting_config, tenant_id, adapter_configs
                     ):
                         db_session.rollback()
                         return redirect(url_for("products.edit_product", tenant_id=tenant_id, product_id=product_id))
+                    base_config = targeting_config
                     product.implementation_config = base_config
                     from sqlalchemy.orm import attributes
 
@@ -2243,6 +2288,11 @@ def edit_product(tenant_id, product_id):
                     principals=principals_list,
                     authorized_properties=authorized_properties_list,
                     selected_publisher_properties=selected_publisher_properties,
+                    gam_targeting_dimensions=DIMENSIONS,
+                    gam_targeting_options=_renderable_gam_targeting_options(
+                        tenant_id, AdapterConfigRepository(db_session, tenant_id)
+                    ),
+                    gam_targeting_selection=implementation_config.get(GAM_TARGETING_KEY, {}),
                 )
             else:
                 # For non-GAM adapters - use unified edit template

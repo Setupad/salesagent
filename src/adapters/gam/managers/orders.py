@@ -16,6 +16,7 @@ from googleads import ad_manager
 from zeep.helpers import serialize_object
 
 from src.adapters.gam.frequency import build_frequency_caps
+from src.adapters.gam.product_targeting import build_product_targeting
 from src.adapters.gam.utils.error_handler import map_gam_exception
 from src.adapters.gam.utils.timeout_handler import timeout
 from src.adapters.package_targeting import PackageTargetingUpdate
@@ -505,9 +506,11 @@ class GAMOrdersManager:
             impl_config = product.get("implementation_config", {}) if product else {}
 
             # Get pre-built targeting for this package (built by adapter from targeting_overlay)
-            line_item_targeting = {}
+            line_item_targeting = build_product_targeting(impl_config)
             if package_targeting and package.package_id in package_targeting:
-                line_item_targeting = package_targeting[package.package_id]
+                line_item_targeting = _merge_seller_targeting(
+                    line_item_targeting, package_targeting[package.package_id]
+                )
 
             # Add ad unit/placement targeting from product config
             if impl_config.get("targeted_ad_unit_ids"):

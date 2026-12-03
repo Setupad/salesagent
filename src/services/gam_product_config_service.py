@@ -2,14 +2,62 @@
 
 import json
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+from src.adapters.gam.product_targeting import CONFIG_KEY, DIMENSIONS
 
 logger = logging.getLogger(__name__)
 
 
+class GAMProductTargetingError(ValueError):
+    """Report a GAM targeting selection that the tenant cannot use."""
+
+
+def _submitted_targeting(
+    form_data: Mapping[str, str], options: Mapping[str, Mapping[int, str]]
+) -> dict[str, dict[int, str]]:
+    submitted: dict[str, dict[int, str]] = {}
+    for field, mode in form_data.items():
+        if not field.startswith(f"{CONFIG_KEY}:"):
+            continue
+        key, _, raw_id = field.removeprefix(f"{CONFIG_KEY}:").partition(":")
+        dimension = DIMENSIONS.get(key)
+        if dimension is None:
+            raise GAMProductTargetingError("Select a supported GAM targeting dimension.")
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", raw_id):
+            raise GAMProductTargetingError(f"{dimension.label}: select a valid GAM option.")
+        option_id = int(raw_id)
+        if option_id not in options.get(key, {}) or mode not in ("any", "include", "exclude"):
+            raise GAMProductTargetingError(f"{dimension.label}: select a valid GAM option.")
+        submitted.setdefault(key, {})[option_id] = mode
+    return submitted
+
+
 class GAMProductConfigService:
     """Handles GAM-specific product configuration management."""
+
+    @staticmethod
+    def apply_targeting_selection(
+        config: dict[str, Any], form_data: Mapping[str, str], options: Mapping[str, Mapping[int, str]]
+    ) -> dict[str, Any]:
+        updated = config.copy()
+        saved = updated.pop(CONFIG_KEY, {}).copy()
+        for key, changes in _submitted_targeting(form_data, options).items():
+            selection = {}
+            for mode in ("include", "exclude"):
+                ids = [option_id for option_id in saved.get(key, {}).get(mode, []) if option_id not in changes]
+                ids.extend(option_id for option_id, choice in changes.items() if choice == mode)
+                if ids:
+                    selection[mode] = ids
+            if selection:
+                saved[key] = selection
+            else:
+                saved.pop(key, None)
+        if saved:
+            updated[CONFIG_KEY] = saved
+        return updated
 
     @staticmethod
     def clear_empty_inventory_targeting(config: dict[str, Any], form_data: Mapping[str, str]) -> dict[str, Any]:

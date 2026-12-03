@@ -6,6 +6,7 @@ from adcp.types import DeliveryForecast
 from src.adapters.gam.frequency import build_frequency_caps
 from src.adapters.gam.managers.targeting import build_daypart_targeting
 from src.adapters.gam.pricing_compatibility import PricingCompatibility
+from src.adapters.gam.product_targeting import build_product_targeting
 from src.core.schemas.pricing import CpmPricingOption, VcpmPricingOption
 from src.core.schemas.product import PackageForecastInput
 from src.services.targeting_capabilities import validate_selectable_custom_targeting
@@ -168,6 +169,7 @@ def build_forecast_line_item(
                 placeholders.append(placeholder)
     end_time = start_time + timedelta(days=duration_days)
     targeting = _build_inventory_targeting(config)
+    targeting.update(build_product_targeting(getattr(product, "implementation_config", None) or config))
     line_item = {
         "name": f"{duration_days}d Availability Forecast - {product.name}",
         "targeting": targeting,

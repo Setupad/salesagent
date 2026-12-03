@@ -1,4 +1,75 @@
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from src.adapters.gam.managers.orders import GAMOrdersManager
+from src.adapters.gam.product_targeting import load_targeting_options
 from src.services.gam_product_config_service import GAMProductConfigService
+
+
+def test_gam_device_category_picker_round_trips_to_soap() -> None:
+    class Downloader:
+        def DownloadPqlResultToList(self, query):
+            assert query == "SELECT Id, DeviceCategoryName FROM Device_Category"
+            return [["Id", "DeviceCategoryName"], [91, "Tablet"], [82, "Desktop"]]
+
+    class Client:
+        def get_service(self, name):
+            assert name == "LineItemService"
+            return self
+
+        def createLineItems(self, line_items):
+            [line_item] = line_items
+            assert line_item["targeting"] == {
+                "technologyTargeting": {
+                    "deviceCategoryTargeting": {
+                        "targetedDeviceCategories": [{"xsi_type": "DeviceCategory", "id": 82}],
+                        "excludedDeviceCategories": [{"xsi_type": "DeviceCategory", "id": 91}],
+                    }
+                },
+                "inventoryTargeting": {"targetedPlacementIds": [12]},
+                "geoTargeting": {"targetedLocations": [{"id": 2440}]},
+            }
+            return [{"id": 123}]
+
+    options = load_targeting_options(Downloader())
+    assert options == {"device_category": {82: "Desktop", 91: "Tablet"}}
+    config = GAMProductConfigService.apply_targeting_selection(
+        {"targeted_placement_ids": ["12"]},
+        {"gam_targeting:device_category:82": "include", "gam_targeting:device_category:91": "exclude"},
+        options,
+    )
+    package = SimpleNamespace(
+        name="Display", package_id="package", format_ids=[], creative_ids=[], impressions=1000, targeting_overlay=None
+    )
+    start = datetime(2026, 12, 4, tzinfo=UTC)
+    manager = GAMOrdersManager(Client(), advertiser_id="1", trafficker_id="2")
+    assert manager.create_line_items(
+        "10",
+        [package],
+        start,
+        start + timedelta(days=1),
+        {"package": {"implementation_config": config}},
+        package_pricing_info={"package": {"pricing_model": "cpm", "rate": 5, "currency": "USD", "is_fixed": True}},
+        package_targeting={"package": {"geoTargeting": {"targetedLocations": [{"id": 2440}]}}},
+    ) == ["123"]
+
+
+def test_gam_targeting_picker_clears_only_the_available_dimension() -> None:
+    config = {"gam_targeting": {"device_category": {"include": [82]}, "another_dimension": {"exclude": [1]}}}
+    assert GAMProductConfigService.apply_targeting_selection(config, {}, {}) == config
+    assert GAMProductConfigService.apply_targeting_selection(
+        config, {"gam_targeting:device_category:82": "any"}, {"device_category": {82: "Desktop"}}
+    ) == {"gam_targeting": {"another_dimension": {"exclude": [1]}}}
+
+
+@pytest.mark.parametrize("field,value", [("device_category:83", "include"), ("device_category:82", "invalid")])
+def test_gam_targeting_picker_rejects_invalid_selections(field: str, value: str) -> None:
+    with pytest.raises(ValueError, match="Device category"):
+        GAMProductConfigService.apply_targeting_selection(
+            {}, {f"gam_targeting:{field}": value}, {"device_category": {82: "Desktop"}}
+        )
 
 
 def test_clear_empty_inventory_targeting_preserves_placement_and_omitted_fields() -> None:

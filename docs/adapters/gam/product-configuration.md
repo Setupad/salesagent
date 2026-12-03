@@ -7,6 +7,7 @@ How to configure Google Ad Manager (GAM) trafficking settings for products in th
 - [Overview](#overview)
 - [Quick start](#quick-start)
 - [Select custom creative templates](#select-custom-creative-templates)
+- [Set device category targeting](#set-device-category-targeting)
 - [Day and hour targeting](#day-and-hour-targeting)
 - [Configuration workflow](#configuration-workflow)
 - [Line item type selection](#line-item-type-selection)
@@ -79,6 +80,17 @@ formats](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/docs/creative/for
 and [AdCP 3.1.1 creative sync](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/docs/creative/task-reference/sync_creatives.mdx).
 The [Creative reception storyboard](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/dist/compliance/3.1.1/domains/media-buy/scenarios/creative_reception.yaml)
 covers discovery and sync. It does not grade GAM template variables or trafficking.
+
+## Set device category targeting
+
+In the admin UI, edit a GAM product and find **GAM targeting**. Select
+**Include** to limit delivery to the selected device categories, or select
+**Exclude** to block categories. To clear a category's setting, select
+**No selection**, then save the product.
+
+The editor loads categories from the tenant's GAM network. The settings apply
+to forecasts and line items created from the product. They don't change line
+items already in GAM.
 
 ## Day and hour targeting
 

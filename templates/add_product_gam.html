@@ -350,6 +350,32 @@ Target users based on local weather conditions for maximum relevance.</div>
             </div>
         </div><!-- end manual-inventory-section -->
 
+        {% if product %}
+        <h4>GAM targeting</h4>
+        {% if gam_targeting_options %}
+            {% for dimension, options in gam_targeting_options.items() if options %}
+                {% set selection = gam_targeting_selection.get(dimension, {}) %}
+                <fieldset class="form-group">
+                    <legend>{{ gam_targeting_dimensions[dimension].label }}</legend>
+                    <p>Include categories to limit delivery to them, or exclude categories to block them.</p>
+                    {% for option_id, label in options.items() %}
+                        <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem;">
+                            <label for="gam-targeting-{{ dimension }}-{{ option_id }}">{{ label }}</label>
+                            <select id="gam-targeting-{{ dimension }}-{{ option_id }}"
+                                    name="gam_targeting:{{ dimension }}:{{ option_id }}" style="width: auto;">
+                                <option value="any">No selection</option>
+                                <option value="include" {% if option_id in selection.get('include', []) %}selected{% endif %}>Include</option>
+                                <option value="exclude" {% if option_id in selection.get('exclude', []) %}selected{% endif %}>Exclude</option>
+                            </select>
+                        </div>
+                    {% endfor %}
+                </fieldset>
+            {% endfor %}
+        {% else %}
+            <p>GAM targeting options are unavailable. Saving other changes leaves your targeting unchanged.</p>
+        {% endif %}
+        {% endif %}
+
         <!-- Section 3: Creative Formats (only shown in custom mode) -->
         <div id="creative-formats-section" style="display: {% if (form_data and form_data.inventory_profile_id) or (product and product.inventory_profile_id) %}none{% else %}block{% endif %};">
             <h3 style="margin-top: 2rem; border-bottom: 2px solid #007bff; padding-bottom: 0.5rem;">Creative Formats</h3>

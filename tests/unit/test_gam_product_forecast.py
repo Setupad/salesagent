@@ -65,6 +65,9 @@ def test_package_forecast_uses_exact_flight_and_budget_goal(
 
 
 def test_package_forecast_applies_country_targeting() -> None:
+    class DeviceTargetedProduct(FakeProduct):
+        implementation_config = {"gam_targeting": {"device_category": {"include": [82]}}}
+
     class TargetingManager:
         geo_country_map = {"LT": "2440"}
 
@@ -80,11 +83,19 @@ def test_package_forecast_applies_country_targeting() -> None:
         targeting_overlay=Targeting(geo_countries=["LT"]),
     )
     pricing = CpmPricingOption(pricing_option_id="fixed", currency="USD", fixed_price=10)
-    line_item = build_package_forecast_line_item(FakeProduct(), package, pricing, targeting_manager=TargetingManager())
-    assert line_item["targeting"]["geoTargeting"] == {"targetedLocations": [{"id": "2440"}]}
-    assert line_item["targeting"]["inventoryTargeting"]["targetedAdUnits"] == [
-        {"adUnitId": "123", "includeDescendants": False}
-    ]
+    line_item = build_package_forecast_line_item(
+        DeviceTargetedProduct(), package, pricing, targeting_manager=TargetingManager()
+    )
+    assert line_item["targeting"] == {
+        "geoTargeting": {"targetedLocations": [{"id": "2440"}]},
+        "inventoryTargeting": {
+            "targetedAdUnits": [{"adUnitId": "123", "includeDescendants": False}],
+            "targetedPlacementIds": [456],
+        },
+        "technologyTargeting": {
+            "deviceCategoryTargeting": {"targetedDeviceCategories": [{"xsi_type": "DeviceCategory", "id": 82}]}
+        },
+    }
 
 
 def test_package_forecast_combines_dayparts_and_frequency() -> None:
