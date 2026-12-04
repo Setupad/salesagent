@@ -12,7 +12,7 @@ from typing import Any
 from adcp.exceptions import ADCPConnectionError, ADCPError, ADCPTimeoutError
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 from googleads.errors import GoogleAdsError
-from pydantic import BaseModel
+from pydantic import BaseModel, HttpUrl
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import joinedload
 
@@ -1849,6 +1849,22 @@ def edit_product(tenant_id, product_id):
                         ]
 
                     base_config = GAMProductConfigService.clear_empty_inventory_targeting(base_config, form_data)
+
+                    if "gam_on_site_preview_page_url" in request.form:
+                        preview_page = request.form["gam_on_site_preview_page_url"].strip()
+                        if preview_page:
+                            try:
+                                url = HttpUrl(preview_page)
+                                if url.username is not None or url.password is not None:
+                                    raise ValueError("Preview page URL contains credentials")
+                            except ValueError:
+                                flash("Enter a valid HTTP or HTTPS preview page URL without credentials.", "error")
+                                return redirect(
+                                    url_for("products.edit_product", tenant_id=tenant_id, product_id=product_id)
+                                )
+                            base_config["gam_on_site_preview_page_url"] = str(url)
+                        else:
+                            base_config.pop("gam_on_site_preview_page_url", None)
 
                     base_config["include_descendants"] = form_data.get("include_descendants") == "on"
 

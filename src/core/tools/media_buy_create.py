@@ -201,6 +201,11 @@ def _merge_creative_enrichment(existing_data: dict | None, status: AssetStatus) 
       spec-defined field) is preserved and takes precedence over this fallback.
     """
     data = dict(existing_data or {})
+    if status.gam_creative_ids_by_line_item:
+        data["gam_creative_ids_by_line_item"] = {
+            **data.get("gam_creative_ids_by_line_item", {}),
+            **status.gam_creative_ids_by_line_item,
+        }
     if status.creative_id and not data.get("platform_creative_id"):
         data["platform_creative_id"] = status.creative_id
     if status.concept_id and not data.get("concept_id"):

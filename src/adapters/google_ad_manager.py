@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from src.core.schemas import Snapshot
 
 from flask import Flask
+from googleads.errors import GoogleAdsError, GoogleAdsServerFault
+from zeep.exceptions import Error as SOAPError
 
 from src.adapters.base import (
     AdapterCapabilities,
@@ -924,6 +926,34 @@ class GoogleAdManager(AdServerAdapter):
                     )
 
         return results
+
+    def get_on_site_creative_previews(
+        self, line_item_id: int, creative_id: int, site_url: str
+    ) -> list[tuple[str, int | None]]:
+        """Fetch previews for a creative linked to the line item in GAM."""
+        try:
+            service = self.client_manager.get_service("LineItemCreativeAssociationService")
+            try:
+                url = service.getPreviewUrl(line_item_id, creative_id, site_url)
+            except GoogleAdsServerFault as exc:
+                if not any(
+                    getattr(error, "reason", None) == "CANNOT_GENERATE_PREVIEW_URL_FOR_NATIVE_CREATIVES"
+                    for error in exc.errors
+                ):
+                    raise
+                return [
+                    (preview["previewUrl"], preview["nativeStyleId"])
+                    for preview in service.getPreviewUrlsForNativeStyles(line_item_id, creative_id, site_url) or []
+                    if preview["previewUrl"]
+                ]
+            return [(url, None)] if url else []
+        except (GoogleAdsError, SOAPError, OSError):
+            logger.warning(
+                "Could not retrieve GAM on-site preview for line item %s and creative %s",
+                line_item_id,
+                creative_id,
+            )
+            return []
 
     def check_media_buy_status(self, media_buy_id: str, today: datetime) -> CheckMediaBuyStatusResponse:
         """Check the status of a media buy in GAM."""

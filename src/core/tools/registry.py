@@ -252,6 +252,13 @@ _TOOLS: dict[str, ToolSpec] = {
         dto=GetMediaBuysRequest,
         impl=_get_media_buys_impl,
         rest=RestBinding("POST", "/media-buys/query"),
+        description=(
+            "Get media buy status, creative approvals, and optional delivery snapshots. "
+            'For Google Ad Manager On-site previews, call with {"media_buy_ids":["buy_123"],'
+            '"ext":{"gam":{"include_on_site_previews":true}}}. '
+            "Read the links at media_buys[].packages[].ext.gam.on_site_previews. "
+            "Previews require a configured product page and an approved creative linked in Google Ad Manager."
+        ),
     ),
     "get_media_buy_delivery": ToolSpec(
         dto=GetMediaBuyDeliveryRequest,

@@ -277,6 +277,36 @@ The authoritative field list is the `GAMImplementationConfig` schema in `src/ada
 - **Behavior**: If no targeting is specified, the adapter uses the network root ad unit
 - **Best practice**: Always specify targeting for production campaigns. GAM requires numeric IDs.
 
+#### On-site creative previews
+
+In the product editor, set **GAM On-site preview page URL** to a publisher page with
+an ad slot that matches the targeted ad unit and creative size. Leave the field
+blank to omit the preview page.
+
+To request preview links along with campaign status, call `get_media_buys`:
+
+```json
+{
+  "media_buy_ids": ["buy_123"],
+  "ext": {"gam": {"include_on_site_previews": true}}
+}
+```
+
+Read `media_buys[].packages[].ext.gam.on_site_previews[]` for the
+`creative_id` and `url` of each preview. For native ads, Google Ad Manager
+can return multiple links for one creative, identified by `native_style_id`.
+The sibling `on_site_preview_unavailable_creative_ids` lists approved creatives
+without an available link. A preview failure does not change campaign status.
+
+Preview links require a confirmed association in Google Ad Manager and a
+recorded platform creative ID for that line item. Associations created before
+the seller recorded these IDs can lack preview links.
+
+This seller extension uses the `ext` fields in the AdCP 3.1.1
+[`get_media_buys` request schema](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/static/schemas/source/media-buy/get-media-buys-request.json)
+and
+[`get_media_buys` response schema](https://github.com/adcontextprotocol/adcp/blob/v3.1.1/static/schemas/source/media-buy/get-media-buys-response.json).
+
 #### Frequency caps
 
 Buyers choose the cap in `packages[].targeting_overlay.frequency_cap`. For example:

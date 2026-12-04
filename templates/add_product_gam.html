@@ -351,6 +351,16 @@ Target users based on local weather conditions for maximum relevance.</div>
         </div><!-- end manual-inventory-section -->
 
         {% if product %}
+        <div class="form-group">
+            <label for="gam-on-site-preview-page-url">GAM On-site preview page URL</label>
+            <input type="url" id="gam-on-site-preview-page-url" name="gam_on_site_preview_page_url"
+                   aria-describedby="gam-on-site-preview-page-help"
+                   value="{{ (product.implementation_config or {}).get('gam_on_site_preview_page_url', '') }}">
+            <small id="gam-on-site-preview-page-help">
+                Enter a page with an ad slot that matches the line item's targeted ad unit and the creative size.
+            </small>
+        </div>
+
         <h4>GAM targeting</h4>
         {% if gam_targeting_options %}
             {% for dimension, options in gam_targeting_options.items() if options %}

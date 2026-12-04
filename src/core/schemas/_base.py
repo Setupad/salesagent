@@ -2473,6 +2473,7 @@ class AssetStatus(SalesAgentBaseModel):
     creative_id: str | None = None  # GAM creative ID (may be None for pending/failed)
     status: str  # Status: draft, active, submitted, failed, etc.
     message: str | None = None  # Status message
+    gam_creative_ids_by_line_item: dict[str, str] = Field(default_factory=dict, exclude=True)
     # Seller-side concept enrichment (#1506). AdCP exposes read-only
     # concept_id/concept_name on list_creatives but carries no concept on
     # sync_creatives, so there is no protocol writer. An adapter may derive a
@@ -3503,7 +3504,23 @@ class GetMediaBuysRequest(BuyerRequest, LibraryGetMediaBuysRequest):
     # pattern #7): "ignore" in production for forward compatibility, "forbid" elsewhere so a
     # typo or a stale field fails fast in dev and CI. Inheriting the library's config
     # silently opted this model out of that -- an unknown field was accepted everywhere.
-    model_config = ConfigDict(extra=get_pydantic_extra_mode())
+    model_config = ConfigDict(
+        extra=get_pydantic_extra_mode(),
+        json_schema_extra={
+            "examples": [{"media_buy_ids": ["buy_123"], "ext": {"gam": {"include_on_site_previews": True}}}],
+        },
+    )
+
+    @property
+    def include_gam_on_site_previews(self) -> bool:
+        gam = (self.ext.model_extra or {}).get("gam") if self.ext is not None else None
+        return isinstance(gam, dict) and gam.get("include_on_site_previews") is True
+
+    @model_validator(mode="after")
+    def _require_preview_media_buy_ids(self) -> Self:
+        if self.include_gam_on_site_previews and not self.media_buy_ids:
+            raise ValueError("Provide media_buy_ids when ext.gam.include_on_site_previews is true.")
+        return self
 
 
 class GetMediaBuysResponse(NestedModelSerializerMixin, LibraryGetMediaBuysResponse, AdcpResponse):

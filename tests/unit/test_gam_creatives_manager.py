@@ -5,9 +5,66 @@ Tests creative validation logic including 1x1 wildcard placeholder handling
 and line item matching for creative associations.
 """
 
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+from googleads.errors import GoogleAdsServerFault
+
 from src.adapters.gam.managers.creatives import GAMCreativesManager, _extract_product_id_from_package
+from src.adapters.google_ad_manager import GoogleAdManager
+
+
+def test_native_on_site_preview_uses_gam_native_style_method():
+    client_manager = MagicMock()
+    service = client_manager.get_service.return_value
+    service.getPreviewUrl.side_effect = GoogleAdsServerFault(
+        None, errors=[SimpleNamespace(reason="CANNOT_GENERATE_PREVIEW_URL_FOR_NATIVE_CREATIVES")]
+    )
+    service.getPreviewUrlsForNativeStyles.return_value = [
+        {"previewUrl": "https://publisher.example/preview-styled", "nativeStyleId": 789}
+    ]
+    site_url = "https://publisher.example/preview"
+    adapter = SimpleNamespace(client_manager=client_manager)
+
+    links = GoogleAdManager.get_on_site_creative_previews(adapter, 123, 456, site_url)
+
+    client_manager.get_service.assert_called_once_with("LineItemCreativeAssociationService")
+    service.getPreviewUrl.assert_called_once_with(123, 456, site_url)
+    service.getPreviewUrlsForNativeStyles.assert_called_once_with(123, 456, site_url)
+    assert links == [("https://publisher.example/preview-styled", 789)]
+
+
+def test_upload_records_gam_creative_id_only_for_linked_line_items():
+    client_manager = MagicMock()
+    manager = GAMCreativesManager(client_manager, "123")
+    package_id = "pkg_prod_291a023d_batch_1"
+    asset = {
+        "creative_id": "buyer-creative",
+        "width": 300,
+        "height": 250,
+        "package_assignments": [package_id],
+    }
+    service = client_manager.get_service.return_value
+    service.createCreatives.return_value = [{"id": 789}]
+    with (
+        patch.object(
+            manager,
+            "_get_line_item_info",
+            return_value=(
+                {"prod_291a023d": "456", "other": "999"},
+                {package_id: [{"size": {"width": 300, "height": 250}}]},
+            ),
+        ),
+        patch.object(manager, "_validate_creative_for_gam", return_value=[]),
+        patch.object(manager, "_get_creative_type", return_value="display"),
+        patch.object(manager, "_create_gam_creative", return_value={"xsi_type": "ImageCreative"}),
+    ):
+        (status,) = manager.add_creative_assets("111", [asset], datetime.now(UTC))
+
+    service.createLineItemCreativeAssociations.assert_called_once_with([{"creativeId": 789, "lineItemId": "456"}])
+    assert status.creative_id == "buyer-creative"
+    assert status.gam_creative_ids_by_line_item == {"456": "789"}
 
 
 def test_1x1_placeholder_accepts_any_creative_size_native_template():

@@ -31,6 +31,7 @@ from src.core.schemas import (
     Snapshot,
     SnapshotUnavailableReason,
 )
+from src.core.tools._wire import to_wire
 from src.core.tools.media_buy_list import (
     _compute_status,
     _fetch_target_media_buys,
@@ -38,6 +39,24 @@ from src.core.tools.media_buy_list import (
     _map_creative_status,
     _resolve_status_filter,
 )
+
+
+def test_gam_on_site_preview_request_is_discoverable():
+    schema = GetMediaBuysRequest.model_json_schema()
+    request = {
+        "media_buy_ids": ["buy_123"],
+        "ext": {"gam": {"include_on_site_previews": True}},
+    }
+
+    assert request in schema["examples"]
+    assert GetMediaBuysRequest.model_validate(request).include_gam_on_site_previews is True
+    assert GetMediaBuysRequest(media_buy_ids=["buy_1"]).include_gam_on_site_previews is False
+
+
+def test_gam_on_site_previews_require_explicit_media_buy_ids():
+    with pytest.raises(ValueError, match="media_buy_ids"):
+        GetMediaBuysRequest.model_validate({"ext": {"gam": {"include_on_site_previews": True}}})
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -406,6 +425,53 @@ class TestGetMediaBuysImpl:
 
     def _make_request(self, **kwargs):
         return GetMediaBuysRequest(**kwargs)
+
+    def test_on_site_previews_keep_successes_when_one_creative_has_no_preview(self, patched_internals):
+        buy = make_media_buy()
+        package = make_package(package_config={"product_id": "prod_1", "platform_line_item_id": "456"})
+        patched_internals.buys.return_value = [buy]
+        patched_internals.packages.return_value = {"buy_1": [package]}
+        uow = patched_internals.uow.return_value.__enter__.return_value
+        site_url = "https://publisher.example/preview"
+        uow.products.list_by_ids.return_value = [
+            SimpleNamespace(product_id="prod_1", implementation_config={"gam_on_site_preview_page_url": site_url})
+        ]
+
+        def approvals(*args, preview_creative_ids):
+            preview_creative_ids.update(
+                {
+                    ("buy_1", "pkg_1", creative): {"456": platform_id}
+                    for creative, platform_id in (("image", "123"), ("native", "124"), ("unavailable", "125"))
+                }
+            )
+            return {
+                ("buy_1", "pkg_1"): [
+                    CreativeApproval(creative_id=creative, approval_status=ApprovalStatus.approved)
+                    for creative in ("image", "native", "unavailable")
+                ]
+            }
+
+        patched_internals.approvals.side_effect = approvals
+        with patch("src.core.tools.media_buy_list.get_adapter") as get_adapter:
+            previews = get_adapter.return_value.get_on_site_creative_previews
+            previews.side_effect = [
+                [("https://publisher.example/image", None)],
+                [("https://publisher.example/native1", 1), ("https://publisher.example/native2", 2)],
+                [],
+            ]
+            req = self._make_request(media_buy_ids=["buy_1"], ext={"gam": {"include_on_site_previews": True}})
+            wire = to_wire(_get_media_buys_impl(req, identity=make_identity()))
+
+        assert [call.args for call in previews.call_args_list] == [(456, n, site_url) for n in (123, 124, 125)]
+        wire_package = wire["media_buys"][0]["packages"][0]
+        assert wire_package["ext"]["gam"] == {
+            "on_site_previews": [
+                {"creative_id": "image", "url": "https://publisher.example/image"},
+                {"creative_id": "native", "url": "https://publisher.example/native1", "native_style_id": 1},
+                {"creative_id": "native", "url": "https://publisher.example/native2", "native_style_id": 2},
+            ],
+            "on_site_preview_unavailable_creative_ids": ["unavailable"],
+        }
 
     def test_returns_active_media_buy(self, patched_internals):
         """Basic happy path: one active media buy returned."""

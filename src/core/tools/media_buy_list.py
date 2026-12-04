@@ -48,10 +48,12 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+from adcp.types.generated_poc.core.ext import ExtensionObject
 from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from src.adapters.base import AdServerAdapter
 from src.core.errors.codes import ErrorCode
 from src.core.errors.details import ConfigurationDetails, ValidationDetails
 from src.core.resolved_identity import ResolvedIdentity
@@ -123,6 +125,7 @@ from src.core.database.models import CreativeAssignment, MediaBuy
 from src.core.database.repositories import MediaBuyUoW
 from src.core.database.repositories.creative import CreativeRepository
 from src.core.exceptions import (
+    AdCPConfigurationError,
     AdCPPersistedStateError,
     AdCPValidationError,
 )
@@ -190,6 +193,9 @@ def _get_media_buys_impl(
     # omitted unrenderable row alike. Surfaced on the response so the buyer can
     # reconcile out-of-band; see the module docstring for which fault takes which path.
     row_advisories: list[Error] = []
+    preview_creative_ids: dict[tuple[str, str, str], dict[str, str]] | None = (
+        {} if req.include_gam_on_site_previews else None
+    )
 
     # Single DB session for all reads — ORM objects are converted to plain
     # dataclasses inside the UoW scope so nothing is accessed after session close.
@@ -205,12 +211,14 @@ def _get_media_buys_impl(
         # FIXME(#1119): _fetch_creative_approvals should use a repository method
         assert uow.session is not None
         creative_approvals_by_package = _fetch_creative_approvals(
-            all_media_buy_ids, tenant_id, principal_id, uow.session
+            all_media_buy_ids, tenant_id, principal_id, uow.session, preview_creative_ids=preview_creative_ids
         )
 
         # Resolve package configs for all media buys in one batch query
         packages_by_media_buy = _fetch_packages(all_media_buy_ids, uow)
+        preview_sites = _load_preview_sites(packages_by_media_buy, uow) if preview_creative_ids is not None else {}
 
+    preview_adapter = _get_preview_adapter(identity) if preview_sites and preview_creative_ids else None
     # Get snapshots from adapter if requested
     snapshot_data: dict[str, dict[str, Snapshot | None]] = {}  # media_buy_id -> package_id -> Snapshot
     unavailable_reason: SnapshotUnavailableReason | None = None
@@ -343,6 +351,9 @@ def _get_media_buys_impl(
                     paused=_blob("paused"),
                     targeting_overlay=targeting_overlay,
                     creative_approvals=approvals if approvals else None,
+                    ext=_on_site_preview_extension(
+                        pkg, approvals, preview_creative_ids, preview_sites, preview_adapter
+                    ),
                     snapshot=snapshot,
                     snapshot_unavailable_reason=snapshot_unavailable if req.include_snapshot else None,
                 )
@@ -699,6 +710,8 @@ def _fetch_creative_approvals(
     tenant_id: str,
     principal_id: str,
     session: Session,
+    *,
+    preview_creative_ids: dict[tuple[str, str, str], dict[str, str]] | None = None,
 ) -> dict[tuple[str, str], list[CreativeApproval]]:
     """Fetch creative approvals for all packages, grouped by (media_buy_id, package_id)."""
     if not media_buy_ids:
@@ -736,6 +749,10 @@ def _fetch_creative_approvals(
             rejection_reason = creative.data.get("rejection_reason") if creative.data else None
 
         key = (assignment.media_buy_id, assignment.package_id)
+        if preview_creative_ids is not None and approval_status == ApprovalStatus.approved:
+            ids = (creative.data or {}).get("gam_creative_ids_by_line_item")
+            if isinstance(ids, dict):
+                preview_creative_ids[(*key, assignment.creative_id)] = ids
         result.setdefault(key, []).append(
             CreativeApproval(
                 creative_id=assignment.creative_id,
@@ -745,6 +762,83 @@ def _fetch_creative_approvals(
         )
 
     return result
+
+
+def _load_preview_sites(packages_by_media_buy: dict[str, list[_PackageData]], uow: MediaBuyUoW) -> dict[str, str]:
+    assert uow.products is not None
+    product_ids = {
+        product_id
+        for packages in packages_by_media_buy.values()
+        for package in packages
+        if isinstance(product_id := (package.package_config or {}).get("product_id"), str)
+    }
+    return (
+        {
+            product.product_id: url
+            for product in uow.products.list_by_ids(list(product_ids))
+            if isinstance(url := (product.implementation_config or {}).get("gam_on_site_preview_page_url"), str) and url
+        }
+        if product_ids
+        else {}
+    )
+
+
+def _get_preview_adapter(identity: ResolvedIdentity) -> AdServerAdapter | None:
+    try:
+        return get_adapter(identity)
+    except (AdCPConfigurationError, ValueError, OSError):
+        logger.warning("Could not initialize the adapter for on-site creative previews")
+        return None
+
+
+def _on_site_preview_extension(
+    package: _PackageData,
+    approvals: Sequence[CreativeApproval],
+    creative_ids: dict[tuple[str, str, str], dict[str, str]] | None,
+    sites: dict[str, str],
+    adapter: AdServerAdapter | None,
+) -> ExtensionObject | None:
+    if creative_ids is None:
+        return None
+
+    config = package.package_config or {}
+    product_id = config.get("product_id")
+    site_url = sites.get(product_id) if isinstance(product_id, str) else None
+    line_item_id = str(config.get("platform_line_item_id", ""))
+    links: list[dict[str, str | int]] = []
+    unavailable: list[str] = []
+    for approval in approvals:
+        if approval.approval_status != ApprovalStatus.approved:
+            continue
+        creative_id = approval.creative_id
+        platform_id = creative_ids.get((package.media_buy_id, package.package_id, creative_id), {}).get(line_item_id)
+        if not (
+            adapter
+            and site_url
+            and line_item_id.isascii()
+            and line_item_id.isdecimal()
+            and isinstance(platform_id, str)
+            and platform_id.isascii()
+            and platform_id.isdecimal()
+        ):
+            unavailable.append(creative_id)
+            continue
+        try:
+            previews = adapter.get_on_site_creative_previews(int(line_item_id), int(platform_id), site_url)
+        except NotImplementedError:
+            previews = []
+        if not previews:
+            unavailable.append(creative_id)
+        for url, style_id in previews:
+            link: dict[str, str | int] = {"creative_id": creative_id, "url": url}
+            if style_id is not None:
+                link["native_style_id"] = style_id
+            links.append(link)
+    if not links and not unavailable:
+        return None
+    return ExtensionObject.model_validate(
+        {"gam": {"on_site_previews": links, "on_site_preview_unavailable_creative_ids": unavailable}}
+    )
 
 
 def _map_creative_status(status: str) -> ApprovalStatus:

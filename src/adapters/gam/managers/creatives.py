@@ -142,10 +142,11 @@ class GAMCreativesManager:
         concept_id = f"gam-order-{media_buy_id}"
         concept_name = f"GAM Order {media_buy_id}"
 
-        def _approved(creative_id: str) -> AssetStatus:
+        def _approved(creative_id: str, gam_ids: dict[str, str] | None = None) -> AssetStatus:
             return AssetStatus(
                 creative_id=creative_id,
                 status="approved",
+                gam_creative_ids_by_line_item=gam_ids or {},
                 concept_id=concept_id,
                 concept_name=concept_name,
                 concept_source="gam_order",
@@ -241,7 +242,7 @@ class GAMCreativesManager:
                 logger.info(f"✓ Created GAM Creative ID: {gam_creative_id}")
 
                 # Associate creative with line items (includes placement targeting if configured)
-                self._associate_creative_with_line_items(
+                line_item_ids = self._associate_creative_with_line_items(
                     gam_creative_id,
                     asset,
                     line_item_map,
@@ -249,7 +250,12 @@ class GAMCreativesManager:
                     placement_targeting_map,
                 )
 
-                created_asset_statuses.append(_approved(asset["creative_id"]))
+                created_asset_statuses.append(
+                    _approved(
+                        asset["creative_id"],
+                        {str(line_item_id): str(gam_creative_id) for line_item_id in line_item_ids},
+                    )
+                )
 
             except TemplateAssetError as e:
                 message = f"{e} (asset: {e.asset_id})" if e.asset_id else str(e)
@@ -1027,7 +1033,7 @@ class GAMCreativesManager:
         line_item_map: dict[str, str],
         lica_service,
         placement_targeting_map: dict[str, str] | None = None,
-    ) -> None:
+    ) -> list[str]:
         """Associate creative with its assigned line items.
 
         Supports creative rotation weights (AdCP 2.5). When weights differ from the default (100),
@@ -1047,6 +1053,7 @@ class GAMCreativesManager:
         """
         # Extract package IDs and weights using helper (supports legacy and new formats)
         package_info = _extract_package_info(asset.get("package_assignments", []))
+        associated_line_items: list[str] = []
 
         for package_id, weight in package_info:
             # Line item map is keyed by line item name
@@ -1127,6 +1134,7 @@ class GAMCreativesManager:
 
             try:
                 lica_service.createLineItemCreativeAssociations([association])
+                associated_line_items.append(line_item_id)
                 weight_info = f" (weight: {weight})" if weight != 100 else ""
                 targeting_info = f" (targetingName: {targeting_name})" if targeting_name else ""
                 logger.info(
@@ -1135,3 +1143,5 @@ class GAMCreativesManager:
             except Exception as e:
                 logger.error(f"Failed to associate creative {gam_creative_id} with line item {line_item_id}: {e}")
                 raise
+
+        return associated_line_items

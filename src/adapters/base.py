@@ -624,6 +624,12 @@ class AdServerAdapter(ABC):
         """Gets delivery data for a media buy."""
         pass
 
+    def get_on_site_creative_previews(
+        self, line_item_id: int, creative_id: int, site_url: str
+    ) -> list[tuple[str, int | None]]:
+        """Return preview URLs with their optional platform style IDs."""
+        raise NotImplementedError("On-site creative previews are not supported by this adapter")
+
     def get_packages_snapshot(
         self, package_refs: list[tuple[str, str, str | None]]
     ) -> dict[str, dict[str, Snapshot | None]]:

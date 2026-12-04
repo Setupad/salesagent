@@ -54,6 +54,16 @@ def test_never_overwrites_existing_platform_creative_id():
     assert result["platform_creative_id"] == "already_synced_999"
 
 
+def test_gam_preview_uses_the_platform_creative_id_for_each_line_item():
+    existing = {"gam_creative_ids_by_line_item": {"101": "201", "102": "202"}}
+    status = _gam_status(gam_creative_ids_by_line_item={"102": "302", "103": "303"})
+
+    result = _merge_creative_enrichment(existing, status)
+
+    assert result["gam_creative_ids_by_line_item"] == {"101": "201", "102": "302", "103": "303"}
+    assert existing["gam_creative_ids_by_line_item"]["102"] == "202"
+
+
 def test_no_concept_written_when_status_has_none():
     """Adapters that don't derive a concept (e.g. non-GAM) leave the blob concept-free."""
     status = AssetStatus(creative_id="c1", status="approved")
