@@ -217,6 +217,35 @@ says otherwise) checking a publisher partner's adagents.json.
 | `APPROXIMATED_API_KEY` | - | Approximated proxy service API key |
 | `APPROXIMATED_BACKEND_URL` | `adcp-sales-agent.fly.dev` | Backend address that Approximated proxies custom domains to |
 
+### Cloudflare R2 image uploads
+
+Set these variables to enable `create_asset_upload` for authenticated MCP callers across tenants.
+For local Compose, put them in the Git-ignored `.env.secrets` file.
+For a VM using the repository's deployment Compose file, set them in `deploy/vm/.env` on the host.
+For a managed deployment, use its secret store.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `R2_ACCOUNT_ID` | — | Cloudflare account ID from the R2 S3 endpoint |
+| `R2_BUCKET` | `sales-agent` | R2 bucket name |
+| `R2_ACCESS_KEY_ID` | — | S3 access key ID for the bucket |
+| `R2_SECRET_ACCESS_KEY` | — | S3 secret access key for the bucket |
+| `R2_DELIVERY_URL` | — | Public HTTPS origin for delivery, such as a custom domain or a development `r2.dev` URL |
+
+Use a bucket-scoped R2 token with Object Read & Write permissions. Keep the delivery origin separate from the admin and MCP origins.
+
+Call `create_asset_upload` with `content_type` (`image/jpeg` or `image/png`) and the exact `size_bytes` (up to 10 MiB).
+Send the raw file to `upload_url` with `PUT` and every returned `upload_headers` entry.
+After a successful `PUT`, use `delivery_url` as the image asset URL in `sync_creatives`.
+The signed URL expires after ten minutes, and the upload cannot overwrite an existing object.
+Treat the upload URL as a temporary credential and keep it out of logs.
+
+R2 makes the file public immediately after upload. Creative approval still controls when GAM receives the URL.
+The tool signs the declared content type and byte count; it does not inspect the file contents.
+Each server process limits uploads to 20 URLs per minute across tenants. Configure a bucket lifecycle policy if you need to remove unused uploads.
+
+`create_asset_upload` is a Model Context Protocol (MCP) extension. The [AdCP 3.1.1 creative storyboard](https://github.com/adcontextprotocol/adcp/tree/v3.1.1/dist/compliance/3.1.1/protocols/creative) does not grade it. It does not change `sync_creatives`.
+
 ---
 
 ## Development and debugging

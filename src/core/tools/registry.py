@@ -45,6 +45,7 @@ from src.core.schemas import (
 )
 from src.core.schemas._base import AdcpResponse, BuyerRequest
 from src.core.tools.accounts import _list_accounts_impl, _sync_accounts_impl
+from src.core.tools.asset_upload import CreateAssetUploadRequest, _create_asset_upload_impl
 from src.core.tools.capabilities import _get_adcp_capabilities_impl
 from src.core.tools.creative_formats import _list_creative_formats_impl
 from src.core.tools.creatives._sync import _sync_creatives_impl
@@ -131,6 +132,7 @@ class ToolSpec[Req: BuyerRequest, Id: PublicIdentity]:
     rest: RestBinding | None
     a2a: bool = True
     description: str | None = None
+    mcp_extension: bool = False
 
     def __post_init__(self) -> None:
         """Refuse, at load, an identity annotation that disagrees with the DTO about the account.
@@ -145,6 +147,8 @@ class ToolSpec[Req: BuyerRequest, Id: PublicIdentity]:
           Optional the resolver never leaves empty, so the tool would be written to narrow
           it -- the re-check this whole design removes.
         """
+        if self.mcp_extension and (self.rest is not None or self.a2a):
+            raise TypeError("An MCP extension cannot declare REST or A2A bindings")
         declared = _declared_identity_type(self.impl)
         claims_account = declared is AccountIdentity
         if claims_account != self.requires_account():
@@ -204,6 +208,18 @@ class ToolSpec[Req: BuyerRequest, Id: PublicIdentity]:
 
 #: Every tool this seller implements, keyed by its AdCP tool name.
 _TOOLS: dict[str, ToolSpec] = {
+    "create_asset_upload": ToolSpec(
+        dto=CreateAssetUploadRequest,
+        impl=_create_asset_upload_impl,
+        rest=None,
+        a2a=False,
+        mcp_extension=True,
+        description=(
+            "Prepare a public JPEG or PNG upload (up to 10 MiB). PUT the raw file to upload_url "
+            "with every header in upload_headers. After a successful PUT, pass delivery_url as "
+            "the image asset URL to sync_creatives. The file is public as soon as the PUT succeeds."
+        ),
+    ),
     "get_adcp_capabilities": ToolSpec(
         dto=GetAdcpCapabilitiesRequest,
         impl=_get_adcp_capabilities_impl,

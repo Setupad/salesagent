@@ -50,7 +50,7 @@ def _sdk_declared_fields(model: type[BaseModel]) -> set[str]:
 
 
 @pytest.mark.arch_guard
-@pytest.mark.parametrize("tool_name", sorted(TOOLS))
+@pytest.mark.parametrize("tool_name", sorted(name for name, spec in TOOLS.items() if not spec.mcp_extension))
 def test_dto_declares_no_field_the_pinned_schema_lacks(tool_name: str) -> None:
     dto = TOOLS[tool_name].dto
     added = set(dto.model_fields) - _sdk_declared_fields(dto)

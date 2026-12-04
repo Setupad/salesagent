@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 from adcp.signing.agent_resolver import BrandAgentType
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV = SettingsConfigDict(env_prefix="", case_sensitive=False, extra="ignore", env_ignore_empty=True)
@@ -324,6 +324,22 @@ class IntegrationSettings(BaseSettings):
     anthropic_api_key: str | None = None
     groq_api_key: str | None = None
     aws_access_key_id: str | None = None
+    r2_account_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    r2_bucket: str = Field(default="sales-agent", pattern=r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+    r2_access_key_id: SecretStr | None = None
+    r2_secret_access_key: SecretStr | None = None
+    r2_delivery_url: AnyHttpUrl | None = None
+
+    @field_validator("r2_delivery_url")
+    @classmethod
+    def _r2_delivery_origin(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if value is not None and (
+            value.scheme != "https"
+            or value.path not in (None, "/")
+            or any(part is not None for part in (value.username, value.password, value.query, value.fragment))
+        ):
+            raise ValueError("R2 delivery URL must be an HTTPS origin")
+        return value
 
     def provider_api_key(self, provider: str) -> str | None:
         """The API key for an AI *provider* name as ``services.ai`` spells it."""

@@ -169,7 +169,13 @@ class TestEveryServedNameIsClassified:
     """
 
     def test_no_registry_row_is_unclassified(self):
-        unclassified = sorted(_registry_operation_names() - _sdk_operation_names() - set(_SDK_UNLISTED_OPERATIONS))
+        from src.core.tools.registry import TOOLS
+
+        extensions = {name for name, spec in TOOLS.items() if spec.mcp_extension}
+        assert not extensions & _sdk_operation_names(), "A pinned operation cannot be an MCP extension"
+        unclassified = sorted(
+            _registry_operation_names() - _sdk_operation_names() - set(_SDK_UNLISTED_OPERATIONS) - extensions
+        )
 
         assert unclassified == [], (
             f"registry rows that are neither in the SDK's ADCP_TOOL_DEFINITIONS nor classified "
