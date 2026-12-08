@@ -34,6 +34,7 @@ def build_gam_config_from_adapter(adapter_config) -> dict:
         "network_code": adapter_config.gam_network_code,
         "trafficker_id": adapter_config.gam_trafficker_id,
         "manual_approval_required": adapter_config.gam_manual_approval_required,
+        "line_item_defaults": adapter_config.gam_line_item_defaults,
     }
 
     # Add authentication credentials based on method

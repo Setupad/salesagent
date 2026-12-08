@@ -1429,6 +1429,7 @@
                                     Nike Shoes Q1 - Oct 7-14, 2025
                                 </div>
                             </div>
+
                             <div>
                                 <strong style="color: #1e40af;">Line Item Names:</strong>
                                 <div id="lineitem-preview" style="padding: 0.5rem; background: white; border-radius: 4px; margin-top: 0.25rem; font-family: monospace; color: #059669;">
@@ -1446,6 +1447,36 @@
                         </div>
                     </div>
                 </div>
+
+                {% if tenant.ad_server == 'google_ad_manager' and adapter_config.get('network_code') %}
+                <fieldset class="form-section" id="gam-line-item-defaults"
+                          data-endpoint="{{ url_for('settings.gam_line_item_defaults', tenant_id=tenant.tenant_id) }}"
+                          data-network-code="{{ adapter_config.network_code }}"
+                          data-defaults="{{ adapter_config.gam_line_item_defaults | tojson | forceescape }}">
+                    <legend>GAM line item defaults</legend>
+                    <p>Apply these settings to every line item that Sales Agent creates in this Google Ad Manager network.</p>
+                    <div class="form-group">
+                        <label for="gam-campaign-type-field">Campaign type field</label>
+                        <select id="gam-campaign-type-field" disabled>
+                            <option value="">No custom field</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="gam-campaign-type-option">Campaign type value</label>
+                        <select id="gam-campaign-type-option" disabled>
+                            <option value="">Select a value</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>
+                            <input type="checkbox" id="gam-allow-child-directed">
+                            Allow to serve on child-directed requests
+                        </label>
+                    </div>
+                    <button type="button" class="btn btn-secondary" id="save-gam-line-item-defaults">Save GAM defaults</button>
+                    <p id="gam-line-item-defaults-status" role="status"></p>
+                </fieldset>
+                {% endif %}
 
                 <!-- Measurement Providers -->
                 <div class="form-section">

@@ -26,6 +26,18 @@ The GAM adapter supports:
 - **Targeting**: Geography, device, custom key-values
 - **Creatives**: Display, video (VAST), native
 
+## Set line item defaults
+
+In the tenant admin UI, go to **Settings > Policies & Workflows > GAM line item defaults**.
+Select a Google Ad Manager (GAM) dropdown field and a value, such as `Campaign Type (LI)`.
+GAM must already define the field and its options for line items in the connected network.
+
+To make line items eligible to serve on child-directed requests, select **Allow to serve on child-directed requests**.
+This setting defaults to off and works independently of the custom field. Click **Save GAM defaults** to apply your settings.
+
+Sales Agent applies the defaults to each line item it creates and leaves existing line items unchanged.
+If the network changes or the selection becomes unavailable, review and save the defaults before creating another GAM order.
+
 ## Pricing Model Mapping
 
 | AdCP Pricing | GAM Line Item Type | Notes |

@@ -16,6 +16,7 @@ from googleads import ad_manager
 from zeep.helpers import serialize_object
 
 from src.adapters.gam.frequency import build_frequency_caps
+from src.adapters.gam.line_item_defaults import GAMLineItemDefaults
 from src.adapters.gam.product_targeting import build_product_targeting
 from src.adapters.gam.utils.error_handler import map_gam_exception
 from src.adapters.gam.utils.timeout_handler import timeout
@@ -460,6 +461,7 @@ class GAMOrdersManager:
         package_pricing_info: dict[str, dict] | None = None,
         package_targeting: dict[str, dict] | None = None,
         line_item_name_template: str | None = None,
+        line_item_defaults: GAMLineItemDefaults | None = None,
     ) -> list[str]:
         """Create line items for an order.
 
@@ -1081,6 +1083,19 @@ class GAMOrdersManager:
                 if creative_targetings:
                     line_item["creativeTargetings"] = creative_targetings
                     log(f"Added {len(creative_targetings)} creative targeting rule(s) for placement targeting")
+
+            if line_item_defaults is not None:
+                line_item["childContentEligibility"] = (
+                    "ALLOWED" if line_item_defaults.allow_child_directed else "DISALLOWED"
+                )
+                if selection := line_item_defaults.campaign_type:
+                    line_item["customFieldValues"] = [
+                        {
+                            "xsi_type": "DropDownCustomFieldValue",
+                            "customFieldId": int(selection.field_id),
+                            "customFieldOptionId": int(selection.option_id),
+                        }
+                    ]
 
             try:
                 line_item_service = self.client_manager.get_service("LineItemService")

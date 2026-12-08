@@ -601,6 +601,107 @@ function testGAMConnection() {
     });
 }
 
+document.addEventListener('DOMContentLoaded', () => {
+    const panel = document.getElementById('gam-line-item-defaults');
+    if (!panel) return;
+
+    const field = document.getElementById('gam-campaign-type-field');
+    const option = document.getElementById('gam-campaign-type-option');
+    const childDirected = document.getElementById('gam-allow-child-directed');
+    const save = document.getElementById('save-gam-line-item-defaults');
+    const status = document.getElementById('gam-line-item-defaults-status');
+    const { endpoint, networkCode } = panel.dataset;
+    const saved = JSON.parse(panel.dataset.defaults);
+    const sameNetwork = saved?.network_code === networkCode;
+    const selection = sameNetwork ? saved.campaign_type : null;
+    childDirected.checked = sameNetwork && saved.allow_child_directed;
+    if (saved && !sameNetwork) {
+        status.textContent = 'The GAM network changed. Review and save these defaults again.';
+    }
+
+    let fields = [];
+    let loaded = false;
+    function showOptions(value = '') {
+        const options = fields.find(item => item.id === field.value)?.options || [];
+        option.replaceChildren(new Option('Select a value', ''));
+        options.forEach(item => option.add(new Option(item.name, item.id)));
+        if (value && !options.some(item => item.id === value)) {
+            option.add(new Option(`Unavailable value (${value})`, value));
+        }
+        option.value = value;
+        option.disabled = !field.value;
+    }
+
+    async function requestDefaults(init) {
+        const response = await fetch(endpoint, { credentials: 'same-origin', ...init });
+        const json = response.headers.get('content-type')?.includes('application/json');
+        const data = json ? await response.json() : null;
+        if (!response.ok || !data) {
+            throw new Error(data?.error || 'Could not contact the GAM settings endpoint. Reload the page and try again.');
+        }
+        return data;
+    }
+
+    const observer = new IntersectionObserver(async entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        try {
+            const data = await requestDefaults();
+            if (data.network_code !== networkCode) {
+                throw new Error('The GAM network changed. Reload the page to edit these defaults.');
+            }
+            fields = data.fields;
+            fields.forEach(item => field.add(new Option(item.name, item.id)));
+            if (selection && !fields.some(item => item.id === selection.field_id)) {
+                field.add(new Option(`Unavailable field (${selection.field_id})`, selection.field_id));
+            }
+            field.value = selection?.field_id || '';
+            showOptions(selection?.option_id);
+            if (selection && !fields.find(item => item.id === selection.field_id)?.options.some(item => item.id === selection.option_id)) {
+                status.textContent = 'The saved campaign type is unavailable. Select a different value or clear the field.';
+            }
+            field.disabled = false;
+            loaded = true;
+        } catch (error) {
+            status.textContent = error.message;
+        }
+    });
+    observer.observe(panel);
+    field.addEventListener('change', () => showOptions());
+
+    save.addEventListener('click', async () => {
+        if (loaded && field.value && !option.value) {
+            status.textContent = 'Select a campaign type value.';
+            option.focus();
+            return;
+        }
+        const campaignType = loaded
+            ? (field.value ? { field_id: field.value, option_id: option.value } : null)
+            : selection;
+        save.disabled = true;
+        status.textContent = 'Saving GAM defaults...';
+        try {
+            await requestDefaults({
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': panel.form.elements.csrf_token.value,
+                },
+                body: JSON.stringify({
+                    network_code: networkCode,
+                    campaign_type: campaignType,
+                    allow_child_directed: childDirected.checked,
+                }),
+            });
+            status.textContent = 'GAM defaults saved.';
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            save.disabled = false;
+        }
+    });
+});
+
 // Save business rules
 function saveBusinessRules() {
     const form = document.getElementById('business-rules-form');

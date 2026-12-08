@@ -281,6 +281,7 @@ def tenant_settings(tenant_id, section=None):
                     "network_currency": adapter_config_obj.gam_network_currency or "",
                     "secondary_currencies": adapter_config_obj.gam_secondary_currencies or [],
                     "network_timezone": adapter_config_obj.gam_network_timezone or "",
+                    "gam_line_item_defaults": adapter_config_obj.gam_line_item_defaults,
                 }
 
             # Get environment info for URL generation

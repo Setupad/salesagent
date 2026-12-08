@@ -1900,6 +1900,7 @@ class AdapterConfig(Base):
     gam_manual_approval_required: Mapped[bool] = mapped_column(Boolean, default=False)
     gam_order_name_template: Mapped[str | None] = mapped_column(String(500), nullable=True)
     gam_line_item_name_template: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    gam_line_item_defaults: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True)
 
     # AXE (Audience Exchange) custom targeting keys (AdCP spec requires separate keys for each purpose)
     # These are adapter-agnostic and work with GAM, Kevel, Mock, or any other adapter

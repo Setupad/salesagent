@@ -279,7 +279,7 @@ class WorkflowUoW(BaseUoW):
 
 
 class TenantConfigUoW(BaseUoW):
-    """Unit of Work for tenant configuration reads.
+    """Unit of Work for tenant configuration.
 
     Wraps a database session and provides a tenant-scoped TenantConfigRepository.
     Auto-commits on clean exit, rolls back on exception.
@@ -290,15 +290,18 @@ class TenantConfigUoW(BaseUoW):
 
     tenant_config: TenantConfigRepository | None
     products: ProductRepository | None
+    adapter_config: AdapterConfigRepository | None
 
     def _init_repos(self) -> None:
         assert self._session is not None
         self.tenant_config = TenantConfigRepository(self._session, self._tenant_id)
         self.products = ProductRepository(self._session, self._tenant_id)
+        self.adapter_config = AdapterConfigRepository(self._session, self._tenant_id)
 
     def _clear_repos(self) -> None:
         self.tenant_config = None
         self.products = None
+        self.adapter_config = None
 
 
 class PrincipalUoW(BaseUoW):

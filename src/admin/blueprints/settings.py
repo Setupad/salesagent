@@ -14,11 +14,20 @@ from typing import Any
 
 from babel import numbers as babel_numbers
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
+from googleads.errors import GoogleAdsError
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
+from zeep.exceptions import Error as SOAPError
 
+from src.adapters.gam.client import GAMClientManager
+from src.adapters.gam.line_item_defaults import (
+    GAMLineItemDefaults,
+    GAMLineItemDefaultsError,
+    list_line_item_dropdowns,
+    validate_line_item_defaults,
+)
 from src.admin.utils import require_auth, require_tenant_access
-from src.admin.utils.audit_decorator import log_admin_action
+from src.admin.utils.audit_decorator import log_admin_action, record_admin_action_failure
 from src.admin.utils.operator_errors import safe_error_message
 from src.admin.utils.url_policy import redirect_if_url_blocked
 from src.core.config import get_settings
@@ -27,6 +36,8 @@ from src.core.database.integrity import resolve_or_write
 from src.core.database.models import Tenant
 from src.core.database.repositories import TenantLookupRepository
 from src.core.database.repositories.tenant_config import TenantConfigRepository
+from src.core.database.repositories.uow import TenantConfigUoW
+from src.core.exceptions import AdCPConfigurationError
 from src.core.helpers.targeting_pricing import TargetingPricingRules
 from src.core.security.outbound_http import OutboundError
 from src.services.ai.config import uses_legacy_gemini_api_key
@@ -1196,6 +1207,61 @@ def targeting_pricing_csrf_token() -> str:
     return session["business_rules_csrf_token"]
 
 
+def _valid_business_rules_csrf(submitted_token: object) -> bool:
+    if not current_app.config.get("WTF_CSRF_ENABLED", True):
+        return True
+    expected_token = session.get("business_rules_csrf_token", "")
+    return bool(
+        expected_token and isinstance(submitted_token, str) and secrets.compare_digest(submitted_token, expected_token)
+    )
+
+
+@settings_bp.route("/gam-line-item-defaults", methods=["GET", "PUT"])
+@require_tenant_access(api_mode=True)
+@log_admin_action("gam_line_item_defaults")
+def gam_line_item_defaults(tenant_id: str):
+    def fail(message: str, status: int):
+        record_admin_action_failure(message)
+        return jsonify(error=message), status
+
+    defaults = None
+    if request.method == "PUT":
+        if not _valid_business_rules_csrf(request.headers.get("X-CSRFToken")):
+            return fail("Invalid CSRF token.", 400)
+        try:
+            defaults = GAMLineItemDefaults.model_validate(request.get_json(silent=True))
+        except PydanticValidationError:
+            return fail("Invalid GAM line item defaults.", 400)
+
+    try:
+        with TenantConfigUoW(tenant_id) as uow:
+            repo = uow.adapter_config
+            assert repo is not None
+            config = repo.find_by_tenant()
+            if (
+                config is None
+                or config.adapter_type != "google_ad_manager"
+                or not config.gam_network_code
+                or not repo.has_gam_credentials(config)
+            ):
+                return fail("Connect Google Ad Manager before configuring line item defaults.", 409)
+
+            client = GAMClientManager(repo.get_gam_config(config), config.gam_network_code)
+            if defaults is None:
+                return jsonify(network_code=client.network_code, fields=list_line_item_dropdowns(client))
+
+            validate_line_item_defaults(defaults, client)
+            config.gam_line_item_defaults = (
+                defaults.model_dump() if defaults.campaign_type or defaults.allow_child_directed else None
+            )
+    except GAMLineItemDefaultsError as exc:
+        return fail(str(exc), 409)
+    except (AdCPConfigurationError, GoogleAdsError, SOAPError, OSError):
+        logger.exception("Could not verify GAM line item defaults for tenant %s", tenant_id)
+        return fail("Could not verify the settings in Google Ad Manager. Try again.", 502)
+    return jsonify(success=True)
+
+
 def parse_targeting_pricing_rules(data: Any) -> TargetingPricingRules | None:
     from src.services.policy_service import ValidationError
 
@@ -1244,15 +1310,8 @@ def update_business_rules(tenant_id):
         # Get form data
         data = request.get_json() if request.is_json else request.form
 
-        if current_app.config.get("WTF_CSRF_ENABLED", True):
-            expected_token = session.get("business_rules_csrf_token", "")
-            submitted_token = request.headers.get("X-CSRFToken") or data.get("csrf_token", "")
-            if (
-                not expected_token
-                or not isinstance(submitted_token, str)
-                or not secrets.compare_digest(submitted_token, expected_token)
-            ):
-                return jsonify({"success": False, "error": "Invalid CSRF token"}), 400
+        if not _valid_business_rules_csrf(request.headers.get("X-CSRFToken") or data.get("csrf_token", "")):
+            return jsonify({"success": False, "error": "Invalid CSRF token"}), 400
 
         # Parse form data into PolicyService format
         updates = parse_form_data_to_policy_updates(data)

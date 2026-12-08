@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 from flask import Flask
 from googleads.errors import GoogleAdsError, GoogleAdsServerFault
+from pydantic import ValidationError as PydanticValidationError
 from zeep.exceptions import Error as SOAPError
 
 from src.adapters.base import (
@@ -40,6 +41,11 @@ from src.adapters.base import (
 # Import modular components
 from src.adapters.gam.client import GAMClientManager
 from src.adapters.gam.frequency import build_frequency_caps
+from src.adapters.gam.line_item_defaults import (
+    GAMLineItemDefaults,
+    GAMLineItemDefaultsError,
+    validate_line_item_defaults,
+)
 from src.adapters.gam.managers import (
     GAMCreativesManager,
     GAMInventoryManager,
@@ -55,6 +61,7 @@ from src.adapters.gam.managers.orders import (
     NON_GUARANTEED_LINE_ITEM_TYPES,
 )
 from src.adapters.gam.pricing_compatibility import PricingCompatibility
+from src.adapters.gam.utils.error_handler import map_gam_exception
 from src.adapters.gam_data_freshness import validate_and_log_freshness
 from src.core.audit_logger import AuditLogger
 from src.core.errors.codes import AppErrorCode
@@ -630,6 +637,7 @@ class GoogleAdManager(AdServerAdapter):
         # Calculate total budget from package budgets (AdCP v2.2.0)
         total_budget_amount = request.total_budget
 
+        line_item_defaults = self._get_line_item_defaults()
         order_id = self.orders_manager.create_order(
             order_name=order_name,
             total_budget=total_budget_amount,
@@ -688,6 +696,7 @@ class GoogleAdManager(AdServerAdapter):
                 package_pricing_info=package_pricing_info,
                 package_targeting=package_targeting,
                 line_item_name_template=self._line_item_name_template,
+                line_item_defaults=line_item_defaults,
             )
             self.log(f"✓ Created {len(line_item_ids)} line items")
 
@@ -778,6 +787,19 @@ class GoogleAdManager(AdServerAdapter):
             creative_deadline_days=None,
             platform_line_item_ids=platform_line_item_ids,
         )
+
+    def _get_line_item_defaults(self) -> GAMLineItemDefaults | None:
+        config = self.config.get("line_item_defaults")
+        if config is None:
+            return None
+        try:
+            defaults = GAMLineItemDefaults.model_validate(config)
+            validate_line_item_defaults(defaults, self.client_manager)
+        except (PydanticValidationError, GAMLineItemDefaultsError) as exc:
+            raise AdCPConfigurationError(field="gam_line_item_defaults", internal_detail=exc) from exc
+        except (GoogleAdsError, SOAPError, OSError) as exc:
+            raise map_gam_exception(exc) from exc
+        return defaults
 
     def archive_order(self, order_id: str) -> bool:
         """Archive a GAM order for cleanup purposes (delegated to orders manager)."""
