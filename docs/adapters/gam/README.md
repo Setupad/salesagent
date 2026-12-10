@@ -38,6 +38,13 @@ This setting defaults to off and works independently of the custom field. Click 
 Sales Agent applies the defaults to each line item it creates and leaves existing line items unchanged.
 If the network changes or the selection becomes unavailable, review and save the defaults before creating another GAM order.
 
+## Combine targeting price multipliers
+
+In **Settings > Policies & Workflows > Targeting pricing**, choose how to combine matching rules for each package.
+By default, Sales Agent multiplies all matching coefficients. To apply only the largest, select **Use the highest matching coefficient**.
+For example, matching coefficients of 1.20 and 1.25 give 1.50 in the default mode or 1.25 in the highest mode.
+Changing the mode keeps your rule values unchanged.
+
 ## Pricing Model Mapping
 
 | AdCP Pricing | GAM Line Item Type | Notes |

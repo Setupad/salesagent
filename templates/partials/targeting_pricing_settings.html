@@ -26,6 +26,19 @@
 <div class="form-section" id="targeting-pricing-settings">
     <h3>Targeting pricing</h3>
     <div class="form-group">
+        <label for="targeting-multiplier-mode">When multiple pricing rules match</label>
+        <select class="form-control" id="targeting-multiplier-mode" name="targeting_multiplier_mode"
+                aria-describedby="targeting-multiplier-mode-help">
+            <option value="multiply" {% if pricing_rules.get('multiplier_mode', 'multiply') == 'multiply' %}selected{% endif %}>
+                Multiply all matching coefficients
+            </option>
+            <option value="highest" {% if pricing_rules.get('multiplier_mode') == 'highest' %}selected{% endif %}>
+                Use the highest matching coefficient
+            </option>
+        </select>
+        <small id="targeting-multiplier-mode-help">Apply this setting separately to each package.</small>
+    </div>
+    <div class="form-group">
         <label for="geo-or-frequency-cap-multiplier">Geo targeting or frequency cap multiplier</label>
         <input class="form-control" type="number" id="geo-or-frequency-cap-multiplier"
                name="geo_or_frequency_cap_multiplier"

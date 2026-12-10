@@ -1286,6 +1286,7 @@ def parse_targeting_pricing_rules(data: Any) -> TargetingPricingRules | None:
                     }
                 )
         raw_rules = {
+            "multiplier_mode": data.get("targeting_multiplier_mode", "multiply"),
             "geo_or_frequency_cap_multiplier": data.get("geo_or_frequency_cap_multiplier", "1"),
             "custom_rules": custom_rules,
         }

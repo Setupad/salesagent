@@ -3,7 +3,12 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from src.core.helpers.targeting_pricing import TargetingPricingRules, calculate_targeting_rate, quote_targeting_rate
+from src.core.helpers.targeting_pricing import (
+    TargetingPricingRules,
+    calculate_targeting_rate,
+    pricing_info_with_quote,
+    quote_targeting_rate,
+)
 from src.core.schemas import Targeting
 
 
@@ -57,6 +62,54 @@ def test_targeting_pricing_defaults_to_no_premium() -> None:
 
     assert quote.effective_rate == Decimal("5")
     assert quote.adjustments == ()
+
+
+@pytest.mark.parametrize("has_matches", [False, True])
+def test_highest_mode_applies_and_records_only_the_largest_matching_multiplier(has_matches: bool) -> None:
+    rules = TargetingPricingRules.model_validate(
+        {
+            "multiplier_mode": "highest",
+            "geo_or_frequency_cap_multiplier": "1.20",
+            "custom_rules": [
+                {"rule_id": "section", "key": "section", "multiplier": "1.25"},
+                {"rule_id": "keyword", "key": "keyword", "multiplier": "1.25"},
+                {"rule_id": "unmatched", "key": "unmatched", "multiplier": "2.00"},
+            ],
+        }
+    )
+    quote = calculate_targeting_rate(
+        Decimal("10"),
+        rules=rules,
+        has_geo_or_frequency_cap=has_matches,
+        custom_key_values={"section": ["news"], "keyword": ["sport"]} if has_matches else {},
+        discount_percentage=Decimal("10"),
+    )
+    info = pricing_info_with_quote({}, quote)
+
+    assert quote.effective_rate == Decimal("11.25" if has_matches else "9")
+    assert info["targeting_multiplier"] == ("1.25" if has_matches else "1")
+    assert info["targeting_adjustments"] == ([{"rule_id": "section", "multiplier": "1.25"}] if has_matches else [])
+
+
+def test_targeting_pricing_settings_form_preserves_rules_when_selecting_highest() -> None:
+    from src.admin.blueprints.settings import parse_targeting_pricing_rules
+
+    rules = parse_targeting_pricing_rules(
+        {
+            "targeting_multiplier_mode": "highest",
+            "geo_or_frequency_cap_multiplier": "1.20",
+            "targeting_rule_section_key": "section",
+            "targeting_rule_section_values": "news",
+            "targeting_rule_section_multiplier": "1.25",
+        }
+    )
+
+    assert rules is not None
+    assert rules.multiplier_mode == "highest"
+    assert rules.geo_or_frequency_cap_multiplier == Decimal("1.20")
+    assert [(rule.key, rule.values, rule.multiplier) for rule in rules.custom_rules] == [
+        ("section", ["news"], Decimal("1.25"))
+    ]
 
 
 @pytest.mark.parametrize("premium_alias", ["key_value_pairs", "key_values"])

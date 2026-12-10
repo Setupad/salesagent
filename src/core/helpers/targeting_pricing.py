@@ -28,6 +28,7 @@ class CustomTargetingPriceRule(BaseModel):
 class TargetingPricingRules(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    multiplier_mode: Literal["multiply", "highest"] = "multiply"
     geo_or_frequency_cap_multiplier: Multiplier = Decimal("1")
     custom_rules: list[CustomTargetingPriceRule] = Field(default_factory=list)
 
@@ -88,6 +89,8 @@ def calculate_targeting_rate(
         selected = custom_key_values.get(rule.key, ())
         if selected and (rule.values is None or set(selected).intersection(rule.values)) and rule.multiplier != 1:
             adjustments.append(PriceAdjustment(rule.rule_id, rule.multiplier))
+    if rules.multiplier_mode == "highest" and adjustments:
+        adjustments = [max(adjustments, key=lambda adjustment: adjustment.multiplier)]
     effective_rate = discounted_rate(base_rate, discount)
     for adjustment in adjustments:
         effective_rate *= adjustment.multiplier
