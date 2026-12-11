@@ -8,11 +8,20 @@ Target server: `root@209.38.235.125`
 Current observed runtime shape:
 
 - Host nginx terminates public HTTP/HTTPS on ports `80` and `443`.
-- Host PostgreSQL 17 is running locally on port `5432`.
+- The app uses the `salesagent` database on DigitalOcean Managed PostgreSQL 18 at
+  `sales-agent-setupad-ai-do-user-4904428-0.m.db.ondigitalocean.com:25060`.
+- PostgreSQL on the VPS at port `5432` holds the pre-cutover copy. Do not use it
+  for production backups or deployments.
 - The app runs as Docker container `sales-agent`.
 - The currently deployed app image is locally tagged as `local-sales-agent:main-test`.
 - Source checkout used for deployment is `/opt/salesagent`.
-- Runtime env lives in `/opt/salesagent/.env`; do not print or commit it.
+- Runtime settings live in `/opt/salesagent/.env` and `/opt/salesagent/.env.secrets`.
+  Do not print or commit either file.
+
+Keep the production `DATABASE_URL`, `DB_POOL_SIZE=3`, and `DB_MAX_OVERFLOW=2` in
+the VPS `.env`. The app uses `sslmode=require`, which requires encryption without
+verifying the database hostname. Keep `DATABASE_URL` out of `.env.secrets` so
+that copying the secrets file cannot override the database.
 
 ## Branch Roles
 
@@ -82,26 +91,58 @@ ssh root@209.38.235.125 '
 
 Do not print `.env`; it contains secrets.
 
-## Backup Before First Deploy
+To confirm which database the running container uses, print only its host, port,
+and database name:
 
-On the VPS, capture deployment metadata and a database backup before the first
-fork deploy or before any deploy with migrations:
+```bash
+ssh root@209.38.235.125 'docker exec -i sales-agent /opt/venv/bin/python -' <<'PY'
+import os
+from urllib.parse import unquote, urlsplit
+
+db = urlsplit(os.environ["DATABASE_URL"])
+print(f"{db.hostname}:{db.port}/{unquote(db.path.lstrip('/'))}")
+PY
+```
+
+## Back up the production database
+
+Before the first fork deploy or a deploy with migrations, confirm that the
+running container uses the DigitalOcean endpoint. Back up that database, not
+the local copy.
+
+On the VPS, prepare a root-only directory at `/root/salesagent-db-backup-auth`
+with a `pg_service.conf`, a `pgpass` file, and the DigitalOcean CA certificate.
+Configure the `salesagent-production` service with the production host, port,
+database, and backup user. Set `sslmode=verify-full` and use the container paths
+`/db-auth/ca.crt` and `/db-auth/pgpass` for `sslrootcert` and `passfile`.
+Set permissions to `600` on `pgpass`. Provision the `postgres:18` client image
+before the deployment. The VPS's PostgreSQL 17 `pg_dump` cannot back up the
+DigitalOcean PostgreSQL 18 server.
+
+Capture deployment metadata and verify the backup archive:
 
 ```bash
 ssh root@209.38.235.125 '
   set -eu
+  umask 077
   mkdir -p /root/salesagent-deploy-backups
   ts=$(date -u +%Y%m%dT%H%M%SZ)
+  dump=/root/salesagent-deploy-backups/salesagent-$ts.dump
   docker inspect sales-agent > /root/salesagent-deploy-backups/sales-agent-$ts.inspect.json
-  docker image inspect local-sales-agent:main-test > /root/salesagent-deploy-backups/image-main-test-$ts.inspect.json
+  docker image inspect "$(docker inspect sales-agent --format "{{.Image}}")" \
+    > /root/salesagent-deploy-backups/image-$ts.inspect.json
   cp /opt/salesagent/docker-compose.yml /root/salesagent-deploy-backups/docker-compose-$ts.yml 2>/dev/null || true
   cp /etc/nginx/nginx.conf /root/salesagent-deploy-backups/nginx-$ts.conf 2>/dev/null || true
-  runuser -u postgres -- pg_dump --format=custom adcp > /root/salesagent-deploy-backups/salesagent-$ts.dump
+  docker run --rm --pull never \
+    --mount type=bind,src=/root/salesagent-db-backup-auth,dst=/db-auth,readonly \
+    -e PGSERVICEFILE=/db-auth/pg_service.conf -e PGSERVICE=salesagent-production \
+    --entrypoint pg_dump postgres:18 --no-password --format=custom \
+    --lock-wait-timeout=5s > "$dump.partial"
+  docker run --rm -i --pull never --network none --entrypoint pg_restore \
+    postgres:18 --list < "$dump.partial" >/dev/null
+  mv "$dump.partial" "$dump"
 '
 ```
-
-If the database name is not `adcp`, identify it from the server's existing
-`DATABASE_URL` without printing the password.
 
 ## Build Image On The VPS
 
@@ -130,6 +171,25 @@ before running this step:
 git push setupad deploy/vps
 ```
 
+## Copy deployment secrets
+
+Before every deployment, copy the local `.env.secrets` file to the Setupad VPS.
+Keep the VPS `.env` file separate so it retains server-specific settings.
+Run the following command from the local repository root:
+
+```bash
+ssh root@209.38.235.125 '
+  set -eu
+  umask 077
+  cd /opt/salesagent
+  tmp=$(mktemp .env.secrets.XXXXXX)
+  trap "rm -f \"$tmp\"" EXIT
+  cat > "$tmp"
+  test -s "$tmp"
+  mv -f "$tmp" .env.secrets
+' < .env.secrets
+```
+
 ## Deploy Image
 
 The observed production container uses the image tag `local-sales-agent:main-test`.
@@ -147,7 +207,9 @@ ssh root@209.38.235.125 '
 '
 ```
 
-Then recreate using the same env file and port mapping:
+Recreate the container with both environment files and the same port mapping.
+Pass `.env.secrets` last so its values take precedence over duplicate keys in `.env`.
+Keep both files in the container command for manual, automated, and rollback deployments.
 
 ```bash
 SHORT_SHA=<short-sha>
@@ -160,6 +222,8 @@ ssh root@209.38.235.125 "
     --name sales-agent \
     --restart unless-stopped \
     --env-file /opt/salesagent/.env \
+    --env-file /opt/salesagent/.env.secrets \
+    --add-host host.docker.internal:host-gateway \
     -p 8000:8000 \
     local-sales-agent:main-test
   docker logs --tail=200 sales-agent
@@ -167,7 +231,8 @@ ssh root@209.38.235.125 "
 "
 ```
 
-After the local health check passes, verify the public HTTPS domain:
+Startup includes database migrations and can take several minutes. Wait for the
+local health endpoint to return HTTP 200, then verify the public HTTPS domain:
 
 ```bash
 curl -fsS https://<salesagent-domain>/health
@@ -210,7 +275,9 @@ If the rollout fails before migrations complete, retag the previous image digest
 or tag and recreate `sales-agent` with the same `docker run` command.
 
 If the rollout ran irreversible migrations, restore the PostgreSQL dump before
-returning to the previous app image.
+returning to the previous app image. Keep the application pointed at the
+DigitalOcean database. To return to the VPS database, stop writes and reconcile
+all changes made on DigitalOcean since the cutover before switching back.
 
 ## Promotion To Automation
 

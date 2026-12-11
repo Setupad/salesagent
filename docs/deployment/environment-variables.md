@@ -222,6 +222,7 @@ says otherwise) checking a publisher partner's adagents.json.
 Set these variables to enable `create_asset_upload` for authenticated MCP callers across tenants.
 For local Compose, put them in the Git-ignored `.env.secrets` file.
 For a VM using the repository's deployment Compose file, set them in `deploy/vm/.env` on the host.
+For the Setupad VPS, follow the [deployment secrets instructions](setupad-vps-pr-deploy.md#copy-deployment-secrets).
 For a managed deployment, use its secret store.
 
 | Variable | Default | Description |
